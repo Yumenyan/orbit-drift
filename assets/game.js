@@ -2,35 +2,33 @@
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId("world");
-const context = canvas.getContext("2d");
 const lanes = 5;
 const laneWidth = 1.64;
 const tileLength = 3.6;
 const ballRadius = 0.49;
+const obstacleHeight = (kind) => kind === "H" ? 3.05 : .83;
 const centerLane = 2;
 const newRow = ".....";
 const startRows = [".....", ".....", "..*..", "....."];
+const customStartRows = Array(startRows.length).fill(newRow);
 const finishRows = [".....", ".....", "=====", "====="];
 const clamp = (number, min, max) => Math.min(max, Math.max(min, number));
 const mix = (a, b, fraction) => a + (b - a) * fraction;
 const themes = {
   day: {
-    theme: "SODA SKY", color: "#13675d", glow: "#b3ffdf",
-    sky: ["#64b8fe", "#9cdefe", "#e3f9ff", "#88d5ed"],
-    deck: ["#73dfc9", "#4dccb5", "#247a89", "#3697a0", "#e6fff4"],
-    mountains: ["#8bc7f9", "#91daf4", "#95e0e9", "#84d9e7"], sun: "#fff59a",
+    theme: "SODA SKY", color: "#73e7ff",
+    sky: ["#060c21", "#1c3657"],
+    deck: ["#507294", "#344f73", "#26354f"],
   },
   sunset: {
-    theme: "PEACH SUNSET", color: "#a9512d", glow: "#ffdfa9",
-    sky: ["#b590ec", "#f5b5dc", "#ffe1ab", "#efb4c9"],
-    deck: ["#ffa298", "#ec8293", "#ae5e83", "#c16387", "#fff1cf"],
-    mountains: ["#dd98b8", "#cf94c2", "#c287b5", "#b47fae"], sun: "#fff3ad",
+    theme: "PEACH SUNSET", color: "#ffba87",
+    sky: ["#130c24", "#553248"],
+    deck: ["#977284", "#654b68", "#45314f"],
   },
   night: {
-    theme: "STAR PARADE", color: "#6142a7", glow: "#e6ceff",
-    sky: ["#283b8f", "#465bb7", "#9a9ae6", "#465cb0"],
-    deck: ["#b59afa", "#a28ded", "#514caa", "#655dbf", "#eee5ff"],
-    mountains: ["#7584dc", "#6875ce", "#5e6bc7", "#5360b5"], sun: "#fff5cf",
+    theme: "STAR PARADE", color: "#baaaff",
+    sky: ["#0b0820", "#302750"],
+    deck: ["#68609e", "#4d467c", "#332f64"],
   },
 };
 const builtInNotes = [60, 67, 72, 67, 62, 69, 74, 69, 64, 71, 76, 71, 65, 72, 77, 72];
@@ -92,11 +90,6 @@ for (const stage of stages) {
   stage.rows = startRows.concat(stage.editRows, finishRows);
   sizeCourse(stage);
 }
-const preview = [
-  ".....", ".....", "..*..", ".H.H.", ".....", "H...H", "..*..", ".+++.", "-----", "-...-",
-  "-.H.-", ".....", "HH.HH", "..*..", ".....", "-...-", "-.*.-", ".....", "=====", "=====",
-];
-
 const storeKey = "orbit-drift-v1";
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(storeKey) || "{}") || {}; } catch { /* Storage may be unavailable. */ }
@@ -114,7 +107,7 @@ const ui = {
   restart: byId("restart-button"), return: byId("menu-button"),
 };
 const state = { mode: "menu", returnMode: "menu", selected: 0, checkpoint: null, collected: new Set(), effects: [] };
-const input = { pointer: null, jumpBuffer: 0 };
+const input = { pointer: null, jumpBuffer: 0, keys: new Set() };
 const library = { url: "", tracks: [], selected: "" };
 const trackSelect = byId("play-track");
 const trackPlayer = new Audio();
@@ -181,7 +174,7 @@ function installCourse(course) {
   stages[builtInCount] = sizeCourse({
     ...themes[course.theme], themeId: course.theme, name: course.name, difficulty: "カスタム",
     bpm: course.bpm, speed: 10, notes: builtInNotes, preferredTrack: course.music,
-    rows: [".....", ".....", ".....", "....."].concat(course.rows, finishRows),
+    rows: customStartRows.concat(course.rows, finishRows),
   });
   renderCards();
   selectStage(builtInCount);
@@ -211,19 +204,22 @@ function updateHud() {
 function releaseInput() {
   input.pointer = null;
   input.jumpBuffer = 0;
+  input.keys.clear();
 }
 function setMode(mode) {
   state.mode = mode;
   document.body.dataset.mode = mode;
   const menu = mode === "menu";
   const editor = mode === "editor";
+  const theme = editor ? themes[byId("course-theme").value] : activeStage();
+  document.documentElement.style.setProperty("--accent", theme.color);
   byId("studio").hidden = !editor;
   byId("editor-button").hidden = !menu;
   const modal = ["paused", "failed", "clear"].includes(mode);
   ui.menu.hidden = menu === false;
   ui.select.hidden = menu === false;
   ui.preview.hidden = menu === false;
-  ui.hud.hidden = menu;
+  ui.hud.hidden = menu || editor;
   ui.overlay.hidden = modal === false;
   ui.pause.hidden = mode !== "playing";
   ui.touch.hidden = mode !== "playing";
@@ -233,7 +229,7 @@ function setMode(mode) {
     trackPlayer.pause();
   }
   if (menu) ui.start.focus({ preventScroll: true });
-  if (editor) byId("course-name").focus({ preventScroll: true });
+  if (editor) byId("course-view").focus({ preventScroll: true });
   if (modal) ui.continue.focus({ preventScroll: true });
 }
 function startRun(useCheckpoint = false) {
@@ -247,6 +243,7 @@ function startRun(useCheckpoint = false) {
     z, bpm, speed, track, seek: (track?.offset ?? 0) + z / speed, x: laneX(checkpoint?.lane ?? centerLane),
     targetX: laneX(checkpoint?.lane ?? centerLane), y: 0, vy: 0, grounded: true, coyote: 0,
     pad: -1, elapsed: 0, phase: z / speed, collected: new Set(checkpoint?.gems), effects: [], animation: 0, step: -1,
+    squash: 1, lean: 0, recoil: 0,
   });
   cameraX = state.x * .25;
   byId("hud-number").textContent = `STAGE ${String(state.selected + 1).padStart(2, "0")}`;
@@ -410,6 +407,8 @@ updateSound();
 function jump() {
   input.jumpBuffer = .13;
 }
+const steeringKeys = new Set(["ArrowLeft", "ArrowRight", "KeyA", "KeyD"]);
+window.addEventListener("keyup", (event) => input.keys.delete(event.code));
 window.addEventListener("keydown", (event) => {
   if (event.altKey || event.metaKey || event.ctrlKey) return;
   if (event.code === "Tab" && !ui.overlay.hidden) {
@@ -428,6 +427,10 @@ window.addEventListener("keydown", (event) => {
     if (state.mode === "playing") pause();
     else if (state.mode === "paused") resume();
     return;
+  }
+  if (state.mode === "playing" && steeringKeys.has(event.code)) {
+    event.preventDefault();
+    input.keys.add(event.code);
   }
   if (state.mode === "playing" && event.code === "Space" && !event.repeat && event.target.tagName !== "BUTTON") {
     event.preventDefault();
@@ -450,10 +453,8 @@ byId("touch-jump").addEventListener("click", (event) => {
 });
 function steer(clientX) {
   const rect = canvas.getBoundingClientRect();
-  const trackLeft = project(laneX(0), 0, state.z)[0];
-  const trackRight = project(laneX(lanes - 1), 0, state.z)[0];
-  const center = width / 2;
-  const radius = Math.min(width * .46, Math.max(width * .21, (trackRight - trackLeft) * .55));
+  const center = rect.width / 2;
+  const radius = Math.min(rect.width * .46, Math.max(rect.width * .21, rect.height * .30));
   const fraction = clamp((clientX - rect.left - center) / radius, -1, 1);
   state.targetX = fraction * laneX(lanes - 1);
 }
@@ -475,7 +476,7 @@ canvas.addEventListener("pointermove", (event) => {
   }
   const pointer = input.pointer;
   if (pointer?.id !== event.pointerId) return;
-  const change = (event.clientX - pointer.x) / Math.max(140, width * .62) * laneWidth * (lanes - 1);
+  const change = (event.clientX - pointer.x) / Math.max(140, canvas.clientWidth * .62) * laneWidth * (lanes - 1);
   state.targetX = clamp(pointer.start + change, laneX(0), laneX(lanes - 1));
 });
 for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
@@ -497,7 +498,14 @@ function update(realDt) {
   state.z += state.speed * realDt;
   state.elapsed += realDt;
   state.animation += state.speed * realDt / ballRadius;
+  const steerDirection = Number(input.keys.has("ArrowRight") || input.keys.has("KeyD")) -
+    Number(input.keys.has("ArrowLeft") || input.keys.has("KeyA"));
+  state.targetX = clamp(state.targetX + steerDirection * 11.5 * realDt, laneX(0), laneX(lanes - 1));
+  const oldX = state.x;
   state.x = mix(state.x, state.targetX, 1 - Math.exp(-23 * dt));
+  state.lean = mix(state.lean, clamp((state.x - oldX) / realDt * -.035, -.47, .47), 1 - Math.exp(-11 * realDt));
+  state.squash = mix(state.squash, state.grounded ? 1 : 1 + clamp(state.vy * .011, -.08, .14), 1 - Math.exp(-18 * realDt));
+  state.recoil *= Math.exp(-14 * realDt);
   cameraX = mix(cameraX, state.x * .18, 1 - Math.exp(-6 * realDt));
   const row = Math.floor(state.z / tileLength);
   const lane = clamp(Math.round(state.x / laneWidth + centerLane), 0, lanes - 1);
@@ -506,6 +514,7 @@ function update(realDt) {
   if (state.grounded && tile === "+" && rowOffset > tileLength * .48 && state.pad !== row) {
     state.pad = row;
     state.vy = 12.6;
+    state.recoil = .19;
     state.grounded = false;
     state.coyote = 0;
     input.jumpBuffer = 0;
@@ -527,6 +536,11 @@ function update(realDt) {
     state.vy -= 22 * dt;
     state.y += state.vy * dt;
     if (state.y <= 0 && state.y > -.38 && tile !== "-" && state.vy < 0) {
+      if (state.vy < -4) {
+        state.squash = .79;
+        state.recoil = -.12;
+        burst(state.x, .08, state.z, stage.color);
+      }
       state.y = 0;
       state.vy = 0;
       state.grounded = true;
@@ -543,7 +557,7 @@ function update(realDt) {
     for (let hazardLane = 0; hazardLane < lanes; hazardLane++) {
       const kind = hazardTiles[hazardLane];
       if (kind !== "H" && kind !== "x") continue;
-      const height = kind === "H" ? 3.05 : .83;
+      const height = obstacleHeight(kind);
       if (Math.abs(state.x - laneX(hazardLane)) < .87 && state.y < height && state.y + ballRadius * 2 > 0) {
         fail("障害物にヒット");
         return;
@@ -560,6 +574,7 @@ function update(realDt) {
   }
   if (tile === "C" && state.grounded && (state.checkpoint?.row ?? -1) < row) {
     state.checkpoint = { row, z: row * tileLength + .2, lane, gems: [...state.collected] };
+    burst(state.x, .32, state.z, "#a5a1ff");
     announce("チェックポイント");
     tone(440, .32, "sine", .25);
     tone(660, .28, "sine", .23, 660, .085);
@@ -578,342 +593,48 @@ function update(realDt) {
   else music(stage);
 }
 
-let width = 0;
-let height = 0;
-let scale = 1;
-let backdrop;
-const camera = { x: 0, y: 8, z: -8, cx: 0, cy: 0, focal: 1, sin: .5, cos: .86 };
-const stars = Array.from({ length: 87 }, (_, index) => [
-  ((index * 73.137 + 17) % 100) / 100, ((index * 21.517 + 9) % 100) / 100, 0.3 + (index % 5) * .18,
-]);
-function resize() {
-  const box = canvas.getBoundingClientRect();
-  width = box.width;
-  height = box.height;
-  scale = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
-  backdrop = null;
-}
-new ResizeObserver(resize).observe(canvas);
-resize();
-
-function project(x, y, z) {
-  const forward = z - camera.z;
-  const down = camera.y - y;
-  const depth = Math.max(.12, forward * camera.cos + down * camera.sin);
-  const factor = camera.focal / depth;
-  return [camera.cx + (x - camera.x) * factor, camera.cy + (down * camera.cos - forward * camera.sin) * factor, factor];
-}
-function polygon(ctx, points, color, edge = null) {
-  ctx.beginPath();
-  ctx.moveTo(points[0][0], points[0][1]);
-  for (const point of points.slice(1)) ctx.lineTo(point[0], point[1]);
-  ctx.closePath();
-  ctx.fillStyle = color;
-  ctx.fill();
-  if (edge) {
-    ctx.strokeStyle = edge;
-    ctx.lineWidth = .7;
-    ctx.stroke();
+function mountScene(target) {
+  let renderer;
+  function initialize() {
+    try { renderer = spatial.create(target); }
+    catch (error) { console.error(error); }
+    target.dataset.graphics = renderer ? "ready" : "unavailable";
   }
-}
-function line(ctx, a, b, color, thickness = 1) {
-  ctx.beginPath();
-  ctx.moveTo(a[0], a[1]);
-  ctx.lineTo(b[0], b[1]);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = thickness;
-  ctx.stroke();
-}
-function disc(ctx, x, y, radius, color) {
-  ctx.beginPath();
-  ctx.arc(x, y, radius, 0, Math.PI * 2);
-  ctx.fillStyle = color;
-  ctx.fill();
-}
-
-function makeBackdrop(stage, menu, narrow) {
-  const layer = document.createElement("canvas");
-  layer.width = canvas.width;
-  layer.height = canvas.height;
-  const ctx = layer.getContext("2d");
-  ctx.scale(scale, scale);
-  const night = stage.themeId === "night";
-  const daytime = stage.themeId === "day";
-  const sunX = width * (narrow ? .79 : menu ? .84 : .80);
-  const sunY = height * (narrow && menu ? .54 : .20);
-  const sunRadius = height * (narrow ? .056 : .083);
-  const sky = ctx.createLinearGradient(0, 0, 0, height);
-  sky.addColorStop(0, stage.sky[0]);
-  sky.addColorStop(.31, stage.sky[1]);
-  sky.addColorStop(.64, stage.sky[2]);
-  sky.addColorStop(1, stage.sky[3]);
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, width, height);
-  const glow = ctx.createRadialGradient(sunX, sunY, sunRadius * .65, sunX, sunY, sunRadius * 3.4);
-  glow.addColorStop(0, stage.sun + "a8");
-  glow.addColorStop(1, stage.sun + "00");
-  disc(ctx, sunX, sunY, sunRadius * 3.4, glow);
-  disc(ctx, sunX, sunY, sunRadius, stage.sun);
-  if (night) {
-    for (const [x, y, radius] of stars) {
-      disc(ctx, x * width, y * height * .67, radius * 1.25, "#f9f4ffc7");
-    }
-    for (const [x, y, r] of [[-.27, -.23, .17], [.31, .18, .12], [-.23, .30, .09], [.19, -.39, .06]]) {
-      disc(ctx, sunX + x * sunRadius, sunY + y * sunRadius, r * sunRadius, "#dbceac7a");
-    }
-  }
-  ctx.save();
-  ctx.globalAlpha = daytime ? .53 : .29;
-  for (let index = 0; index < 15; index++) {
-    const x = ((index * 43.963 + 8) % 100) / 100 * width;
-    const y = height * (.09 + ((index * 31.71) % 100) / 160);
-    const span = (index % 4 + 2) * height * .037;
-    const cloud = night ? "#c8bcff" : "#fffaf5";
-    for (const [offset, rise, size] of [[-.58, 0, .44], [-.19, -.09, .63], [.28, -.02, .49], [.6, .04, .32]]) {
-      ctx.beginPath();
-      ctx.ellipse(x + offset * span, y + rise * span, span * size, span * size * .36, -.06, 0, Math.PI * 2);
-      ctx.fillStyle = cloud;
-      ctx.fill();
-    }
-  }
-  ctx.restore();
-  for (const [index, fill] of stage.mountains.entries()) {
-    const level = height * (.68 + index * .075);
-    ctx.beginPath();
-    ctx.moveTo(0, level);
-    for (let x = 0; x <= 8; x++) {
-      const left = width * x / 8;
-      const rise = Math.sin((x + 3) * (index + .8)) * height * .07;
-      ctx.quadraticCurveTo(left + width / 16, level + rise - height * .06, left + width / 8, level + rise);
-    }
-    ctx.lineTo(width * 1.13, height);
-    ctx.lineTo(0, height);
-    ctx.closePath();
-    ctx.fillStyle = fill;
-    ctx.fill();
-  }
-  if (menu) {
-    const shade = narrow ? ctx.createLinearGradient(0, 0, 0, height * .65) : ctx.createLinearGradient(0, 0, width * .66, 0);
-    shade.addColorStop(0, "#fff8f0");
-    shade.addColorStop(narrow ? .31 : .19, "#fff8f0fa");
-    shade.addColorStop(narrow ? .77 : .62, "#fff8f083");
-    shade.addColorStop(1, "#fff8f000");
-    ctx.fillStyle = shade;
-    ctx.fillRect(0, 0, width, height);
-  }
-  return layer;
-}
-
-function box(x, z, halfX, halfZ, bottom, top, colors, border) {
-  const near = z - halfZ;
-  const far = z + halfZ;
-  if (near < camera.z + .24) return;
-  const left = x - halfX;
-  const right = x + halfX;
-  const a = project(left, top, near), b = project(right, top, near);
-  const c = project(right, top, far), d = project(left, top, far);
-  const e = project(left, bottom, near), f = project(right, bottom, near);
-  if (camera.x < left) polygon(context, [a, e, project(left, bottom, far), d], colors[2]);
-  if (camera.x > right) polygon(context, [b, f, project(right, bottom, far), c], colors[2]);
-  polygon(context, [a, b, f, e], colors[1]);
-  if (top < camera.y) polygon(context, [a, b, c, d], colors[0], border);
-  return [a, b, c, d];
-}
-function tile(stage, kind, lane, row) {
-  if (kind === "-") return;
-  const x = laneX(lane);
-  const z = (row + .5) * tileLength;
-  const deck = stage.deck;
-  const base = kind === "+" ? "#3ac58d" : kind === "C" ? "#7f84f7" : kind === "=" ? "#dba0fa" : deck[(row + lane) % 2];
-  const pulse = (state.mode === "playing" ? Math.max(0, 1 - ((state.elapsed + state.phase) * state.bpm / 60 % 1) * 5) : 0);
-  const edge = row % 2 === 0 ? Math.round(90 + pulse * 125).toString(16).padStart(2, "0") : "6c";
-  const face = box(x, z, laneWidth * .484, tileLength * .486, -.46, 0, [base, deck[2], deck[3]], deck[4] + edge);
-  if (!face) return;
-  if (lane === 0 || lane === lanes - 1 || kind === "C" || kind === "=") {
-    const [a, b, c, d] = face;
-    const weight = clamp(a[2] * .025, .45, 2);
-    if (lane === 0) line(context, a, d, deck[4] + "aa", weight);
-    if (lane === lanes - 1) line(context, b, c, deck[4] + "aa", weight);
-    if (kind === "C" || kind === "=") line(context, a, b, stage.glow, weight);
-  }
-  if (kind === "+") {
-    for (const offset of [-.44, .37]) {
-      const a = project(x - .44, .01, z + offset - .26);
-      const b = project(x, .01, z + offset + .26);
-      const c = project(x + .44, .01, z + offset - .26);
-      line(context, a, b, "#aafecc", clamp(a[2] * .043, 1, 3));
-      line(context, b, c, "#aafecc", clamp(a[2] * .043, 1, 3));
-    }
-  } else if (kind === "=") {
-    const checker = (row + lane) % 2 ? "#f4f9c3" : "#1f393d";
-    for (const offset of [-.41, .41]) {
-      const p = project(x + offset - .25, .01, z - .43);
-      const r = project(x + offset + .25, .01, z - .43);
-      polygon(context, [p, r, project(x + offset + .25, .01, z + .43), project(x + offset - .25, .01, z + .43)], offset < 0 ? checker : (checker === "#1f393d" ? "#f4f9c3" : "#1f393d"));
-    }
-  } else if (((row * 3 + lane) % 5 === 0) && row >= 0) {
-    line(context, project(x - .48, .007, z - .93), project(x - .15, .007, z - .93), deck[4] + "88", 1);
-    line(context, project(x - .48, .007, z - .93), project(x - .48, .007, z - .42), deck[4] + "88", 1);
-  }
-}
-function block(kind, x, z) {
-  const top = kind === "H" ? 3.05 : .83;
-  const face = box(x, z, .57, .59, 0, top, ["#ffc85b", "#ee6855", "#ff9b57"], "#fff4b4aa");
-  if (!face) return;
-  const h = top * .78;
-  const a = project(x - .57, h, z - .595);
-  const b = project(x + .57, h, z - .595);
-  line(context, a, b, "#ffe0a5", clamp(a[2] * .035, .6, 4));
-  if (kind === "H") {
-    const a = project(x - .41, top, z - .598);
-    const b = project(x - .41, .16, z - .598);
-    line(context, a, b, "#ffe0a567", clamp(a[2] * .02, .5, 1.6));
-  }
-}
-function crystal(x, z, clock) {
-  const angle = clock * 2.3 + z * .08;
-  const y = 1.13 + Math.sin(clock * 3.4 + z) * .12;
-  const points = Array.from({ length: 4 }, (_, index) => {
-    const spin = angle + index * Math.PI / 2;
-    return project(x + Math.cos(spin) * .34, y, z + Math.sin(spin) * .34);
+  initialize();
+  target.addEventListener("webglcontextlost", (event) => {
+    event.preventDefault();
+    renderer = null;
+    target.dataset.graphics = "unavailable";
+    pause();
   });
-  const top = project(x, y + .58, z);
-  const bottom = project(x, y - .49, z);
-  const center = project(x, y, z);
-  const glow = context.createRadialGradient(center[0], center[1], 0, center[0], center[1], center[2] * .85);
-  glow.addColorStop(0, "#ffd2846c");
-  glow.addColorStop(1, "#ffd28400");
-  disc(context, center[0], center[1], center[2] * .85, glow);
-  for (let index = 0; index < 4; index++) {
-    if (Math.sin(angle + (index + .5) * Math.PI / 2) > .23) continue;
-    const next = (index + 1) % 4;
-    polygon(context, [top, points[index], points[next]], ["#fff2b7", "#ffe698", "#ffdc80", "#ffcc68"][index]);
-    polygon(context, [bottom, points[index], points[next]], ["#dea057", "#f6ba61", "#fece75", "#ffa661"][index]);
-  }
-}
-function gate(stage, z, checkpoint) {
-  const half = laneWidth * 2.53;
-  const top = checkpoint ? 2.95 : 4;
-  const colors = [stage.glow, stage.deck[3], stage.deck[2]];
-  box(-half, z, .15, .18, 0, top, colors);
-  box(half, z, .15, .18, 0, top, colors);
-  box(0, z, half + .15, .18, top - .25, top, colors);
-  for (const x of [-half, half]) {
-    const a = project(x, .16, z - .191);
-    const b = project(x, top - .14, z - .191);
-    line(context, a, b, stage.glow, clamp(a[2] * .09, 1, 5));
-  }
-}
-function drawBall(x, y, z, angle, stage) {
-  if (y >= -.18) {
-    const [sx, sy, s] = project(x, .016, z);
-    context.beginPath();
-    context.ellipse(sx, sy, s * (.58 + Math.max(y, 0) * .12), s * .24, 0, 0, Math.PI * 2);
-    context.fillStyle = `rgba(8,21,24,${Math.max(.1, .53 - y * .12)})`;
-    context.fill();
-  }
-  const [cx, cy, s] = project(x, y + ballRadius, z);
-  const r = s * ballRadius;
-  const halo = context.createRadialGradient(cx, cy, r * .45, cx, cy, r * 2);
-  halo.addColorStop(0, stage.glow + "91");
-  halo.addColorStop(1, stage.glow + "00");
-  disc(context, cx, cy, r * 2, halo);
-  const paint = context.createRadialGradient(cx - r * .42, cy - r * .55, r * .08, cx, cy, r * 1.08);
-  paint.addColorStop(0, "#f4ffeb");
-  paint.addColorStop(.26, stage.glow);
-  paint.addColorStop(.66, stage.deck[1]);
-  paint.addColorStop(1, stage.deck[2]);
-  disc(context, cx, cy, r, paint);
-  context.save();
-  context.beginPath();
-  context.arc(cx, cy, r, 0, Math.PI * 2);
-  context.clip();
-  context.translate(cx, cy);
-  context.rotate(-.37);
-  context.strokeStyle = "#10393b8f";
-  context.lineWidth = Math.max(1, r * .095);
-  for (let index = 0; index < 4; index++) {
-    const offset = Math.sin(angle * .7 + index * Math.PI / 2);
-    context.beginPath();
-    context.ellipse(0, offset * r * .97, r * Math.sqrt(1 - offset * offset), r * .22, 0, 0, Math.PI);
-    context.stroke();
-  }
-  context.restore();
-  disc(context, cx - r * .31, cy - r * .43, r * .107, "#ffffffd5");
+  target.addEventListener("webglcontextrestored", initialize);
+  return () => renderer;
 }
 
+const gameScene = mountScene(canvas);
 function render() {
-  if (width <= 0 || height <= 0) return;
+  const renderer = gameScene();
+  if (!renderer || !canvas.clientWidth || !canvas.clientHeight) return;
   const stage = activeStage();
   const menu = state.mode === "menu";
-  const narrow = width < 690 && width / height < 1.18;
-  const cursor = menu ? .75 + Math.sin(clock * .5) * .4 : state.z;
-  const angle = menu ? .53 : .68;
-  Object.assign(camera, {
-    x: menu ? -1.10 : cameraX,
-    y: menu ? 7.5 : 9.6,
-    z: cursor - (menu ? (narrow ? 12 : 10) : 8.7),
-    cx: width * (menu ? (narrow ? .56 : .68) : .5),
-    cy: height * (menu ? (narrow ? .77 : .56) : .55),
-    focal: Math.min(height * (menu ? .96 : 1.05), width * (narrow ? 1.40 : 1.07)),
-    sin: Math.sin(angle), cos: Math.cos(angle),
+  const aspect = canvas.clientWidth / canvas.clientHeight;
+  const compact = aspect < 1;
+  const time = reducedMotion.matches && menu ? 0 : clock;
+  const cursor = menu ? 6.8 + Math.sin(time*.46)*.42 : state.z;
+  const recoil = !menu && !reducedMotion.matches ? state.recoil : 0;
+  const eye = menu ? [-5.6+Math.sin(time*.38)*.62, 3.35, cursor-6.2] : [cameraX, 6.25+recoil, cursor-7.6];
+  const target = menu ? [0, .25, cursor+2.85] : [cameraX, .72, cursor+3.1];
+  const view = spatial.camera(eye, target, aspect, menu ? (compact ? 1.16 : 1.9) : (compact ? 1.24 : 1.72),
+    menu && !compact ? .35 : 0, menu ? (compact ? -.24 : -.04) : .04);
+  const currentRow = Math.floor(cursor / tileLength);
+  const ball = menu
+    ? { x: -.38 + Math.sin(time*.84)*.53, y: .07 + Math.sin(time*1.8)*.045, z: cursor, roll: time*2.4, squash: 1, lean: -.19 }
+    : { x: state.x, y: state.y, z: state.z, roll: state.animation, squash: state.squash, lean: state.lean };
+
+  courseScene.draw(renderer, view, stage, stage.rows, time, {
+    start: Math.max(0,currentRow-5), end: Math.min(stage.rows.length-1,currentRow+21),
+    ball, collected: menu ? null : state.collected, effects: menu ? null : state.effects,
   });
-  const backdropKey = `${state.selected}:${menu}:${narrow}`;
-  if (!backdrop || backdrop.key !== backdropKey) {
-    backdrop = { key: backdropKey, canvas: makeBackdrop(stage, menu, narrow) };
-  }
-  context.setTransform(1, 0, 0, 1, 0, 0);
-  context.drawImage(backdrop.canvas, 0, 0);
-  context.setTransform(scale, 0, 0, scale, 0, 0);
-
-  const rows = menu ? preview : stage.rows;
-  const start = Math.max(-5, Math.ceil((camera.z + .24) / tileLength));
-  const end = Math.min(rows.length - 1, Math.floor(cursor / tileLength) + (menu ? 15 : 13));
-  const ballRow = Math.floor(cursor / tileLength);
-  const tracks = [0, 4, 1, 3, 2].sort((a, b) => Math.abs(laneX(b) - camera.x) - Math.abs(laneX(a) - camera.x));
-  for (let row = end; row >= start; row--) {
-    const distance = (row + .5) * tileLength - cursor;
-    const fog = menu ? (distance - 18) / 33 : (distance - 15) / 30;
-    context.globalAlpha = 1 - clamp(fog, 0, 1);
-    if (context.globalAlpha <= .005) continue;
-    const segment = rows[row] || newRow;
-    if (row % 5 === 1) {
-      const side = row % 2 === 0 ? 1 : -1;
-      for (let index = 0; index < 2; index++) {
-        const x = side * (7.8 + index * 2.6);
-        const z = (row + .4 + index * .9) * tileLength;
-        box(x, z, .5 + index * .25, .67, -6.3, -.7 + index * .8, [stage.deck[1], stage.deck[2], stage.deck[3]], stage.deck[4] + "59");
-      }
-    }
-    for (const lane of tracks) tile(stage, segment[lane], lane, row);
-
-    const z = (row + .5) * tileLength;
-    if (z > camera.z + 1) {
-      for (const lane of tracks) {
-        const kind = segment[lane];
-        if (kind === "H" || kind === "x") block(kind, laneX(lane), z);
-        if (kind === "*" && (menu || !state.collected.has(row * lanes + lane))) crystal(laneX(lane), z, clock);
-      }
-      if ((segment[0] === "C" || segment[0] === "=") && rows[row - 1]?.[0] !== segment[0]) gate(stage, z, segment[0] === "C");
-    }
-    if (row === ballRow) {
-      const x = menu ? Math.sin(clock * .63) * .56 : state.x;
-      const y = menu ? Math.sin(clock * 1.7) * .055 : state.y;
-      drawBall(x, y, cursor, menu ? clock * 2.2 : state.animation, stage);
-    }
-  }
-  context.globalAlpha = 1;
-  if (!menu) {
-    for (const effect of state.effects) {
-      const p = project(effect.x, effect.y, effect.z);
-      context.globalAlpha = effect.life / .58;
-      const r = clamp(p[2] * .033, 1, 5);
-      polygon(context, [[p[0], p[1] - r], [p[0] + r, p[1]], [p[0], p[1] + r], [p[0] - r, p[1]]], effect.color);
-    }
-    context.globalAlpha = 1;
-  }
 }
 
 let previous = 0;
@@ -935,7 +656,8 @@ function frame(now) {
   } else {
     accumulator = 0;
   }
-  if (state.mode !== "editor") render();
+  if (state.mode === "editor") renderEditor(dt);
+  else render();
   window.requestAnimationFrame(frame);
 }
 window.requestAnimationFrame(frame);

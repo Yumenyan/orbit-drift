@@ -2,7 +2,7 @@
 
 const studio = {
   name: byId("course-name"), theme: byId("course-theme"), bpm: byId("course-bpm"), track: byId("course-track"),
-  board: byId("board"), scroll: byId("board-scroll"), status: byId("editor-status"), musicStatus: byId("music-status"),
+  status: byId("editor-status"), musicStatus: byId("music-status"),
   catalogUrl: byId("catalog-url"), courseUrl: byId("course-url"), file: byId("course-file"),
   undo: byId("undo-edit"), remove: byId("remove-row"), add: byId("append-rows"), insert: byId("insert-row"),
 };
@@ -24,6 +24,7 @@ const initialCourse = {
 let rows = initialCourse.rows.slice();
 let preferred = null;
 let selectedRow = 0;
+let selectedLane = centerLane;
 let paint = ".";
 let history = [];
 let libraryRequest;
@@ -67,9 +68,10 @@ function checkedPreferredTrack() {
   return studio.track.value === "@saved" ? preferred : null;
 }
 
-async function loadLibrary(inputUrl, chooseFirst = false) {
+const repositoryCatalog = "https://raw.githubusercontent.com/Yumenyan/orbit-drift/main/music/tracks.csv";
+async function loadLibrary(inputUrl, chooseFirst = false, catalogId = orbitFormat.resource(inputUrl.trim())) {
   const url = orbitFormat.resource(inputUrl.trim());
-  if (library.url === url && library.tracks.length) {
+  if (library.url === catalogId && library.tracks.length) {
     if (chooseFirst) {
       library.selected = library.tracks[0].id;
       refreshTrackOptions();
@@ -81,11 +83,15 @@ async function loadLibrary(inputUrl, chooseFirst = false) {
   libraryRequest = request;
   notice(studio.musicStatus, "曲一覧を読み込んでいます…");
   try {
-    const data = await orbitFormat.read(url, request.signal);
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(6500)]);
+    const data = await orbitFormat.read(url, signal);
     const tracks = orbitFormat.catalog(data, url);
     if (libraryRequest !== request) throw new DOMException("Cancelled", "AbortError");
-    Object.assign(library, { url, tracks, selected: chooseFirst ? tracks[0].id : "" });
-    studio.catalogUrl.value = inputUrl;
+    const saved = activeStage().preferredTrack;
+    const selected = chooseFirst ? tracks[0].id :
+      saved?.catalog === catalogId && tracks.some((track) => track.id === saved.track) ? saved.track : "";
+    Object.assign(library, { url: catalogId, tracks, selected });
+    studio.catalogUrl.value = catalogId;
     refreshTrackOptions();
     notice(studio.musicStatus, `${tracks.length}曲を読み込みました。`, "ok");
     return tracks;
@@ -93,6 +99,15 @@ async function loadLibrary(inputUrl, chooseFirst = false) {
     if (error.name !== "AbortError") notice(studio.musicStatus, error.message, "error");
     throw error;
   }
+}
+
+async function loadRepositoryLibrary() {
+  const localCatalog = /^https?:$/.test(location.protocol) ? new URL("./music/tracks.csv",location.href).href : null;
+  if (localCatalog) {
+    try { return await loadLibrary(localCatalog, false, repositoryCatalog); }
+    catch (error) { if (error.name === "AbortError") throw error; }
+  }
+  return loadLibrary(repositoryCatalog);
 }
 
 byId("music-form").addEventListener("submit", (event) => {
@@ -117,119 +132,73 @@ function currentCourse() {
 function saveDraft() {
   try { localStorage.setItem(draftKey, JSON.stringify(currentCourse())); } catch { /* An incomplete draft can keep being edited. */ }
 }
-function renderCell(cell, key, row, lane) {
-  const kind = kindsByKey[key];
-  cell.className = `cell tile-${kind.className}`;
-  cell.textContent = kind.icon;
-  cell.title = kind.name;
-  cell.setAttribute("aria-label", `${row + 1}行 ${lane + 1}レーン ${kind.name}`);
-}
-function renderBoard() {
-  const fragment = document.createDocumentFragment();
-  rows.forEach((line, row) => {
-    const tr = document.createElement("tr");
-    tr.classList.toggle("selected-row", row === selectedRow);
-    const index = document.createElement("th");
-    index.scope = "row";
-    const label = document.createElement("button");
-    label.type = "button";
-    label.className = "row-index";
-    label.dataset.row = row;
-    label.textContent = row + 1;
-    label.setAttribute("aria-label", `${row + 1}行を選択`);
-    index.append(label);
-    tr.append(index);
-    for (const [lane, key] of [...line].entries()) {
-      const td = document.createElement("td");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.dataset.row = row;
-      button.dataset.lane = lane;
-      renderCell(button, key, row, lane);
-      td.append(button);
-      tr.append(td);
-    }
-    fragment.append(tr);
-  });
-  studio.board.replaceChildren(fragment);
-  updateTools();
-}
-function selectRow(row) {
-  studio.board.rows[selectedRow]?.classList.remove("selected-row");
-  selectedRow = row;
-  studio.board.rows[selectedRow]?.classList.add("selected-row");
-  updateTools();
-}
 function updateTools() {
-  byId("row-count").textContent = `${rows.length}行 · ${selectedRow + 1}行目を選択中`;
+  const kind = kindsByKey[rows[selectedRow][selectedLane]];
+  byId("row-count").textContent = `${selectedRow+1} / ${rows.length} 行 · レーン ${selectedLane+1} · ${kind.name}`;
   studio.undo.disabled = history.length === 0;
   studio.remove.disabled = rows.length <= 4;
   studio.add.disabled = studio.insert.disabled = rows.length >= orbitFormat.limits.maxRows;
 }
 function snapshot() {
-  history.push({ rows: rows.slice(), selectedRow });
+  history.push({ rows: rows.slice(), selectedRow, selectedLane });
   if (history.length > 70) history.shift();
 }
 function editRows(change) {
   snapshot();
   change();
-  renderBoard();
+  editorHover = null;
+  editorCamera.row = selectedRow+1;
+  updateTools();
   saveDraft();
 }
 const palette = byId("palette");
-for (const tile of tileKinds) {
+function setPaint(key) {
+  paint = key;
+  for (const item of palette.children) item.setAttribute("aria-pressed",item.dataset.tile === key);
+}
+for (const [index,tile] of tileKinds.entries()) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = `tile-${tile.className}`;
-  button.textContent = `${tile.icon} ${tile.name}`;
-  button.setAttribute("aria-pressed", tile.key === paint);
-  button.addEventListener("click", () => {
-    paint = tile.key;
-    for (const item of palette.children) item.setAttribute("aria-pressed", item === button);
-  });
+  button.dataset.tile = tile.key;
+  const glyph = document.createElement("span");
+  glyph.textContent = tile.icon;
+  glyph.setAttribute("aria-hidden","true");
+  const key = document.createElement("kbd");
+  key.textContent = index+1;
+  key.setAttribute("aria-hidden","true");
+  button.append(glyph,document.createTextNode(tile.name),key);
+  button.addEventListener("click", () => { setPaint(tile.key); editorView.focus({ preventScroll: true }); });
   palette.append(button);
 }
-function cellAt(target) {
-  const cell = target.closest("[data-row]");
-  return cell && studio.board.contains(cell) ? cell : null;
-}
-function paintCell(cell, remember = true) {
-  const row = Number(cell.dataset.row);
-  selectRow(row);
-  if (cell.dataset.lane === undefined) return false;
-  const lane = Number(cell.dataset.lane);
+setPaint(paint);
+
+function paintCell({ row, lane }, remember = true) {
   const value = rows[row];
-  if (value[lane] === paint) return false;
-  if (remember) snapshot();
-  rows[row] = value.slice(0, lane) + paint + value.slice(lane + 1);
-  renderCell(cell, paint, row, lane);
+  const changed = value[lane] !== paint;
+  if (changed && remember) snapshot();
+  selectedRow = row;
+  selectedLane = lane;
+  if (changed) {
+    rows[row] = value.slice(0,lane)+paint+value.slice(lane+1);
+    saveDraft();
+  }
   updateTools();
-  saveDraft();
-  return true;
+  return changed;
 }
-let stroke = null;
-studio.board.addEventListener("pointerdown", (event) => {
-  if (event.button !== 0 || event.pointerType !== "mouse") return;
-  const cell = cellAt(event.target);
-  if (!cell) return;
-  stroke = { edited: paintCell(cell) };
-});
-studio.board.addEventListener("pointerover", (event) => {
-  if (!stroke || event.buttons !== 1) return;
-  const cell = cellAt(event.target);
-  if (cell && paintCell(cell, !stroke.edited)) stroke.edited = true;
-});
-window.addEventListener("pointerup", () => { stroke = null; });
-window.addEventListener("pointercancel", () => { stroke = null; });
-studio.board.addEventListener("click", (event) => {
-  const cell = cellAt(event.target);
-  if (cell) paintCell(cell);
+window.addEventListener("keydown", (event) => {
+  if (state.mode !== "editor" || !(event.ctrlKey || event.metaKey) || event.shiftKey ||
+      event.code !== "KeyZ" || event.target.matches("input, textarea, [contenteditable]")) return;
+  event.preventDefault();
+  studio.undo.click();
 });
 studio.undo.addEventListener("click", () => {
   const previous = history.pop();
   if (!previous) return;
-  ({ rows, selectedRow } = previous);
-  renderBoard();
+  ({ rows, selectedRow, selectedLane } = previous);
+  editorCamera.row = selectedRow+1;
+  editorHover = null;
+  updateTools();
   saveDraft();
 });
 studio.remove.addEventListener("click", () => editRows(() => {
@@ -243,21 +212,26 @@ studio.add.addEventListener("click", () => {
     const count = Math.min(4, orbitFormat.limits.maxRows - rows.length);
     rows.push(...Array(count).fill("....."));
   });
-  studio.scroll.scrollTop = studio.scroll.scrollHeight;
 });
 for (const field of [studio.name, studio.theme, studio.bpm]) field.addEventListener("input", saveDraft);
+function syncEditorTheme() {
+  if (state.mode === "editor") document.documentElement.style.setProperty("--accent", themes[studio.theme.value].color);
+}
+studio.theme.addEventListener("change", syncEditorTheme);
 
 function showCourse(course) {
   rows = [...course.rows];
   selectedRow = 0;
+  selectedLane = centerLane;
+  resetEditorCamera();
   history = [];
   studio.name.value = course.name;
   studio.theme.value = course.theme;
+  syncEditorTheme();
   studio.bpm.value = course.bpm;
   preferred = course.music ?? null;
   refreshTrackOptions();
-  renderBoard();
-  studio.scroll.scrollTop = 0;
+  updateTools();
 }
 function parseCourse(text, base) {
   if (text.length > 1024 * 1024) throw new Error("コースファイルは1MB以下にしてください。");
@@ -265,19 +239,15 @@ function parseCourse(text, base) {
   try { data = JSON.parse(text); } catch { throw new Error("コースファイルの内容を読み取れませんでした。"); }
   return orbitFormat.course(data, base);
 }
-async function activateCourse(course) {
-  let warning = "";
-  if (course.music) {
-    try {
-      const tracks = await loadLibrary(course.music.catalog);
-      if (!tracks.some((track) => track.id === course.music.track)) throw new Error("指定された曲IDがありません。");
-    } catch (error) {
-      warning = `曲一覧を使えないため、コースの標準曲を使います。 ${error.message}`;
-    }
+async function prepareCourseMusic(course) {
+  if (!course.music) return "";
+  try {
+    const tracks = await loadLibrary(course.music.catalog);
+    if (!tracks.some((track) => track.id === course.music.track)) throw new Error("指定された曲IDがありません。");
+    return "";
+  } catch (error) {
+    return `曲一覧を使えないため、コースの標準曲を使います。 ${error.message}`;
   }
-  installCourse(course);
-  if (warning) notice(studio.musicStatus, warning, "error");
-  return warning;
 }
 async function loadCourseUrl(inputUrl, fromLink = false) {
   const url = orbitFormat.resource(inputUrl.trim());
@@ -292,8 +262,13 @@ async function loadCourseUrl(inputUrl, fromLink = false) {
     showCourse(course);
     saveDraft();
     if (fromLink) {
-      const warning = await activateCourse(course);
-      if (warning) byId("music-source").open = true;
+      const warning = await prepareCourseMusic(course);
+      if (request !== courseRequest) return;
+      installCourse(course);
+      if (warning) {
+        notice(studio.musicStatus, warning, "error");
+        byId("music-source").open = true;
+      }
     }
     studio.courseUrl.value = inputUrl;
     notice(studio.status, `「${course.name}」を開きました。`, "ok");
@@ -365,15 +340,10 @@ testButton.addEventListener("click", async () => {
   try {
     const course = currentCourse();
     saveDraft();
-    if (course.music && course.music.catalog !== library.url) {
-      const warning = await activateCourse(course);
-      setMode("menu");
-      window.scrollTo(0, 0);
-      if (warning) byId("music-source").open = true;
-      notice(studio.musicStatus, warning || "カスタムコースを用意しました。プレイを押して開始します。", warning ? "error" : "ok");
-      return;
-    }
+    const warning = await prepareCourseMusic(course);
+    if (state.mode !== "editor") return;
     installCourse(course);
+    if (warning) notice(studio.status, warning, "error");
     state.returnMode = "editor";
     window.scrollTo(0, 0);
     startRun();
@@ -401,11 +371,12 @@ const pageParams = new URLSearchParams(location.search);
 (async () => {
   const music = pageParams.get("music");
   const course = pageParams.get("course");
-  if (music) {
-    byId("music-source").open = true;
-    if (course) ui.start.disabled = true;
-    try { await loadLibrary(music, true); }
-    catch (error) { notice(studio.musicStatus, error.message, "error"); }
+  if (course) ui.start.disabled = true;
+  try {
+    if (music) await loadLibrary(music, true);
+    else await loadRepositoryLibrary();
+  } catch (error) {
+    if (error.name !== "AbortError") notice(studio.musicStatus, error.message, "error");
   }
   if (course) {
     try {
