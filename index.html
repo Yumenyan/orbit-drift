@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fff9f1">
+  <meta name="description" content="空に浮かぶコースを駆け抜ける、ブラウザで遊べる3Dボールアクション。">
+  <title>ORBIT DRIFT | 3Dボールアクション</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1519'/%3E%3Ccircle cx='16' cy='16' r='9' fill='%23ffbf78'/%3E%3Cellipse cx='16' cy='16' rx='14' ry='5' transform='rotate(-30 16 16)' fill='none' stroke='%23bffbe9' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./assets/style.css">
+  <script defer src="./assets/formats.js"></script>
+  <script defer src="./assets/game.js"></script>
+  <script defer src="./assets/editor.js"></script>
+</head>
+<body data-mode="menu">
+  <main class="app">
+    <header class="topbar">
+      <div class="brand"><span class="orbital" aria-hidden="true"></span> ORBIT DRIFT</div>
+      <div class="top-actions">
+        <button class="utility edit-button" id="editor-button" type="button">ステージエディター</button>
+        <button class="utility" id="pause-button" type="button" hidden aria-label="一時停止"><span aria-hidden="true">Ⅱ</span></button>
+        <button class="utility sound" id="sound-button" type="button" aria-pressed="true" aria-label="サウンド">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><path d="M11 4 6 8H3v8h3l5 4V4ZM15 9a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"/></svg>
+          <span id="sound-label">SOUND ON</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="viewport" aria-label="ORBIT DRIFT ゲーム画面">
+      <canvas id="world" aria-hidden="true"></canvas>
+
+      <section class="intro" id="menu" aria-labelledby="game-title">
+        <div class="eyebrow"><i></i> 3D BALL ACTION</div>
+        <h1 id="game-title">ORBIT<span>DRIFT</span></h1>
+        <p>空に浮かぶコースを駆け抜けよう。<br>障害物をかわして、光のゲートへ。</p>
+        <button class="primary" id="start-button" type="button"><span class="play-icon" aria-hidden="true"></span> プレイ</button>
+      </section>
+
+      <div id="hud" class="hud" hidden>
+        <div class="hud-stage"><span id="hud-number"></span><strong id="hud-name"></strong></div>
+        <div class="meter"><progress id="progress" max="100" value="0" aria-label="ステージ進行度"></progress><b id="percent">0%</b></div>
+        <div class="hud-stats"><span id="hud-bpm" class="bpm"></span><div class="hud-gems"><i aria-hidden="true"></i><span id="gems">0 / 0</span></div></div>
+      </div>
+      <div id="toast" class="toast" role="status" hidden></div>
+
+      <div class="overlay" id="overlay" hidden>
+        <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-text">
+          <div class="eyebrow" id="dialog-tag"></div>
+          <h2 id="dialog-title"></h2>
+          <p id="dialog-text"></p>
+          <div class="dialog-actions">
+            <button class="primary" id="continue-button" type="button"></button>
+            <button class="secondary" id="restart-button" type="button">最初から</button>
+            <button class="secondary" id="menu-button" type="button">ステージ選択</button>
+          </div>
+        </section>
+      </div>
+
+      <div class="touch-controls" id="touch-controls" aria-label="タッチ操作" hidden>
+        <button type="button" id="touch-jump" aria-label="ジャンプ">ジャンプ</button>
+      </div>
+
+      <aside id="preview-label" class="preview-label" aria-hidden="true">
+        <span id="preview-number"></span><strong id="preview-name"></strong>
+      </aside>
+    </section>
+
+    <section class="stage-section" id="stage-section" aria-labelledby="stages-title">
+      <h2 id="stages-title">STAGE SELECT</h2>
+      <div class="stages" id="stages"></div>
+      <div class="music-panel">
+        <div class="music-meta">
+          <label for="play-track">BGM</label>
+          <select id="play-track"><option value="">コース標準曲</option></select>
+          <span class="bpm" id="menu-bpm"></span>
+        </div>
+        <details class="music-source" id="music-source">
+          <summary>曲一覧CSVを読み込む</summary>
+          <form id="music-form" class="file-form">
+            <label class="sr-only" for="catalog-url">GitHub上の曲一覧CSVのURL</label>
+            <input id="catalog-url" type="url" placeholder="https://github.com/…/tracks.csv" required>
+            <button class="secondary" type="submit">読み込む</button>
+          </form>
+          <p id="music-status" class="form-status" role="status"></p>
+        </details>
+      </div>
+    </section>
+
+    <section class="studio" id="studio" aria-labelledby="editor-title" hidden>
+      <div class="studio-heading">
+        <div><h1 id="editor-title">ステージエディター</h1><p>タイルを置いて、自分だけのコースを作ろう。</p></div>
+        <button class="secondary" id="close-editor" type="button">ゲームに戻る</button>
+      </div>
+      <div class="studio-forms">
+        <section class="editor-panel" aria-label="コース設定">
+          <div class="settings">
+            <label>コース名 <input id="course-name" maxlength="40" required></label>
+            <label>空 <select id="course-theme"><option value="day">昼</option><option value="sunset">夕方</option><option value="night">夜</option></select></label>
+            <label>BPM <input id="course-bpm" type="number" min="60" max="240" step="any" required></label>
+            <label>BGM <select id="course-track"><option value="">コース標準曲</option></select></label>
+          </div>
+          <div class="editor-actions">
+            <button class="primary" id="test-course" type="button">試しに遊ぶ</button>
+            <button class="secondary" id="save-course" type="button">.orbitで保存</button>
+          </div>
+        </section>
+        <section class="editor-panel" aria-label="コースを読み込む">
+          <div class="editor-actions">
+            <label class="file-upload secondary">ファイルを開く<input id="course-file" type="file" accept=".orbit,.json,application/json"></label>
+            <label class="sr-only" for="template-stage">組み込みステージ</label>
+            <select id="template-stage"></select>
+            <button class="secondary" id="copy-stage" type="button">複製</button>
+          </div>
+          <form id="course-form" class="file-form">
+            <label class="sr-only" for="course-url">GitHub上のコースのURL</label>
+            <input id="course-url" type="url" placeholder="https://github.com/…/course.orbit" required>
+            <button class="secondary" type="submit">開く</button>
+          </form>
+        </section>
+      </div>
+      <p id="editor-status" class="form-status" role="status"></p>
+      <div class="editor-panel editor-board">
+        <div class="palette" id="palette" aria-label="タイルの種類"></div>
+        <div class="row-tools">
+          <span id="row-count"></span>
+          <button class="secondary" id="insert-row" type="button">行を挿入</button>
+          <button class="secondary" id="remove-row" type="button">選択行を削除</button>
+          <button class="secondary" id="append-rows" type="button">末尾に4行追加</button>
+          <button class="secondary" id="undo-edit" type="button">元に戻す</button>
+        </div>
+        <div class="board-scroll" id="board-scroll">
+          <table class="board">
+            <thead><tr><th scope="col">行</th><th scope="col">左端</th><th scope="col">左</th><th scope="col">中央</th><th scope="col">右</th><th scope="col">右端</th></tr></thead>
+            <tbody id="board"></tbody>
+          </table>
+        </div>
+        <p class="board-help">上から順に進みます。スタートとゴールの足場は自動で付きます。</p>
+      </div>
+    </section>
+
+    <footer class="control-bar">
+      <div class="key-help"><span>マウス 左右移動</span><span>クリック / <kbd>SPACE</kbd> ジャンプ</span><span><kbd>ESC</kbd> 一時停止</span></div>
+      <div class="touch-help">横にドラッグで移動 · ボタンでジャンプ</div>
+      <span class="footer-mark">ORBIT DRIFT</span>
+    </footer>
+    <noscript>プレイするにはブラウザでJavaScriptを有効にしてください。</noscript>
+  </main>
+</body>
+</html>
