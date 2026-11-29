@@ -3,9 +3,11 @@
 const byId = (id) => document.getElementById(id);
 const canvas = byId("world");
 const lanes = 5;
-const laneWidth = 1.64;
+const laneWidth = 3.35;
 const tileLength = 3.6;
-const ballRadius = 0.49;
+const ballRadius = .87;
+const hazardHalfWidth = .98;
+const hazardHalfDepth = .58;
 const obstacleHeight = (kind) => kind === "H" ? 3.05 : .83;
 const centerLane = 2;
 const newRow = ".....";
@@ -16,19 +18,19 @@ const clamp = (number, min, max) => Math.min(max, Math.max(min, number));
 const mix = (a, b, fraction) => a + (b - a) * fraction;
 const themes = {
   day: {
-    theme: "SODA SKY", color: "#73e7ff",
-    sky: ["#060c21", "#1c3657"],
-    deck: ["#507294", "#344f73", "#26354f"],
+    theme: "SODA SKY", color: "#16afd0", candy: "#ff709f",
+    sky: ["#69d7ff", "#d9f7ff"],
+    deck: ["#55cadf", "#9cebf0", "#37aabd", "#c8f8fa"],
   },
   sunset: {
-    theme: "PEACH SUNSET", color: "#ffba87",
-    sky: ["#130c24", "#553248"],
-    deck: ["#977284", "#654b68", "#45314f"],
+    theme: "PEACH SUNSET", color: "#eb6a58", candy: "#a665ee",
+    sky: ["#ffadab", "#fff1bd"],
+    deck: ["#ff9e83", "#ffd7a5", "#f28098", "#ffe6c2"],
   },
   night: {
-    theme: "STAR PARADE", color: "#baaaff",
-    sky: ["#0b0820", "#302750"],
-    deck: ["#68609e", "#4d467c", "#332f64"],
+    theme: "STAR PARADE", color: "#805bea", candy: "#fe8bac",
+    sky: ["#ac9fff", "#ffe1f6"],
+    deck: ["#ae8bf1", "#ded2ff", "#8868d2", "#f1d8fc"],
   },
 };
 const builtInNotes = [60, 67, 72, 67, 62, 69, 74, 69, 64, 71, 76, 71, 65, 72, 77, 72];
@@ -54,8 +56,8 @@ const stages = [
     sections: [
       [".....", "HH...", "HH.*.", "HH.x.", ".....", "...HH", ".*.HH", "....."],
       ["--.H.", "--*H.", "--.H.", ".....", ".H.--", ".H*--", ".H.--", "....."],
-      [".....", "H...H", "H.x.H", ".+++.", "-----", "---.-", "---*-", "....."],
-      [".....", "--.HH", "--*HH", ".....", "HH.--", "HH*--", ".....", "HxxxH"],
+      [".....", "H...H", "H.x.H", ".+++.", "-----", "--..-", "--.*-", "....."],
+      [".....", "--.HH", "--*HH", ".....", "HH.--", "HH*--", ".....", "Hx.xH"],
       [".....", "...--", ".*.--", ".....", "--...", "--.*.", ".....", "....."],
       ["H...H", "Hx.xH", "H.*.H", "H+++H", "-----", "--.--", "--*--", "....."],
       [".....", ".HH..", "*HH..", ".....", "..HH.", "..HH*", ".....", "..x.."],
@@ -66,14 +68,14 @@ const stages = [
     ...themes.night, themeId: "night", name: "星空パレード", difficulty: "上級", bpm: 174, speed: 11.4,
     notes: [55, 62, 67, 71, 59, 66, 71, 74, 57, 64, 69, 72, 60, 67, 72, 76],
     sections: [
-      [".....", "HHx..", "HH.*.", ".....", "..xHH", ".*.HH", ".....", "xxxxx"],
+      [".....", "HHx..", "HH.*.", ".....", "..xHH", ".*.HH", ".....", "xx.xx"],
       [".....", "..HHH", ".*HHH", ".....", "HHH..", "HHH*.", ".....", "---.-"],
       ["---*-", ".....", "-.---", "-*---", ".....", ".+++-", "-----", "--*--"],
-      [".....", "HH.HH", "HH*HH", ".....", "HxxxH", ".....", ".H.H.", "....."],
+      [".....", "HH.HH", "HH*HH", ".....", "Hx.xH", ".....", ".H.H.", "....."],
       ["--...", "--.x.", "--.*.", ".....", "...--", ".x.--", ".*.--", "....."],
       ["H...H", "H.+.H", "-----", "--.--", "--*--", ".....", "HH.HH", "....."],
       [".....", "H.H.H", ".*...", "H.H.H", ".....", "x.H.x", "..H*.", "....."],
-      [".....", "--.--", "--*--", ".....", "+++++", "-----", "-----", "....."],
+      [".....", "--.--", "--*--", ".....", "+++++", "-----", "--.--", "....."],
       [".....", ".H.H.", "..*..", ".H.H.", "..x..", ".....", "--*--", "....."],
     ],
   },
@@ -243,9 +245,9 @@ function startRun(useCheckpoint = false) {
     z, bpm, speed, track, seek: (track?.offset ?? 0) + z / speed, x: laneX(checkpoint?.lane ?? centerLane),
     targetX: laneX(checkpoint?.lane ?? centerLane), y: 0, vy: 0, grounded: true, coyote: 0,
     pad: -1, elapsed: 0, phase: z / speed, collected: new Set(checkpoint?.gems), effects: [], animation: 0, step: -1,
-    squash: 1, lean: 0, recoil: 0,
+    squash: 1, lean: 0, recoil: 0, trail: [], trailTime: 0, end: null,
   });
-  cameraX = state.x * .25;
+  cameraX = state.x * .82;
   byId("hud-number").textContent = `STAGE ${String(state.selected + 1).padStart(2, "0")}`;
   byId("hud-name").textContent = activeStage().name;
   byId("hud-bpm").textContent = `${bpm} BPM`;
@@ -294,15 +296,39 @@ function resume() {
   setMode("playing");
   if (state.track) playTrack(trackGeneration);
 }
-function fail(reason) {
+function fail(kind) {
+  const fall = kind === "fall";
   storeProgress(false);
-  tone(155, .34, "triangle", .35, 54);
+  const duration = fall ? .92 : .58;
+  state.end = { kind, duration, time: 0, x: state.x, y: state.y, z: state.z };
+  if (!fall) {
+    burst(state.x, state.y + ballRadius, state.z, activeStage().color, 34, true);
+    pulse(state.x, state.y + .08, state.z, "#ff5f92", .48);
+  }
+  tone(fall ? 290 : 155, fall ? .55 : .31, fall ? "sine" : "triangle", .35, 50);
+  setMode(fall ? "falling" : "impact");
+}
+function updateFailure(dt) {
+  const end = state.end;
+  end.time += dt;
+  if (end.kind === "fall") {
+    state.y = end.y - end.time * 2.3 - end.time ** 2 * 13;
+    state.z = end.z + end.time * 3.6;
+    state.animation += dt * 11;
+    state.squash = 1 + Math.min(.26, end.time * .52);
+    recordTrail(dt);
+  }
+  updateEffects(dt);
+  if (end.time < end.duration) return;
   const checkpoint = state.checkpoint;
+  const reason = end.kind === "fall" ? "コースアウト" : "障害物にヒット";
   showDialog("failed", "TRY AGAIN", reason, `到達 ${progress()}%　／　クリスタル ${state.collected.size} / ${activeStage().gemCount}`,
     checkpoint ? "チェックポイントから" : "リトライ", Boolean(checkpoint));
 }
 function finish() {
   storeProgress(true);
+  burst(state.x, 1, state.z + 3, "#ff85aa", 36, true);
+  pulse(state.x, .07, state.z, "#ffe348", .85);
   [523, 659, 784, 1047].forEach((pitch, index) => tone(pitch, .31, "sine", .28, pitch, index * .09));
   const allGems = state.collected.size === activeStage().gemCount;
   const next = state.selected < builtInCount - 1;
@@ -454,7 +480,7 @@ byId("touch-jump").addEventListener("click", (event) => {
 function steer(clientX) {
   const rect = canvas.getBoundingClientRect();
   const center = rect.width / 2;
-  const radius = Math.min(rect.width * .46, Math.max(rect.width * .21, rect.height * .30));
+  const radius = Math.min(rect.width * .46, Math.max(rect.width * .25, rect.height * .43));
   const fraction = clamp((clientX - rect.left - center) / radius, -1, 1);
   state.targetX = fraction * laneX(lanes - 1);
 }
@@ -462,7 +488,6 @@ canvas.addEventListener("pointerdown", (event) => {
   if (state.mode !== "playing" || event.button !== 0 || input.pointer) return;
   if (event.pointerType === "mouse") {
     steer(event.clientX);
-    jump();
     return;
   }
   canvas.setPointerCapture(event.pointerId);
@@ -476,7 +501,7 @@ canvas.addEventListener("pointermove", (event) => {
   }
   const pointer = input.pointer;
   if (pointer?.id !== event.pointerId) return;
-  const change = (event.clientX - pointer.x) / Math.max(140, canvas.clientWidth * .62) * laneWidth * (lanes - 1);
+  const change = (event.clientX - pointer.x) / Math.max(100, canvas.clientWidth * .48) * laneWidth * (lanes - 1);
   state.targetX = clamp(pointer.start + change, laneX(0), laneX(lanes - 1));
 });
 for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
@@ -485,11 +510,38 @@ for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
   });
 }
 
-function burst(x, y, z, color) {
-  for (let index = 0; index < 12; index++) {
-    const angle = index * Math.PI / 6;
-    state.effects.push({ x, y, z, vx: Math.cos(angle) * 2.2, vz: Math.sin(angle) * 2.2, vy: 1.1 + index % 3, life: .58, color });
+function burst(x, y, z, color, count = 12, shatter = false) {
+  const palette = [color, "#fff8c5", "#ff68a3", "#6ee3ef", "#a383f5"];
+  for (let index = 0; index < count; index++) {
+    const angle = index * 2.39996;
+    const velocity = (shatter ? 4.2 : 2.1) + index % 5 * .42;
+    const life = (shatter ? .49 : .30) + index % 5 * .065;
+    state.effects.push({
+      x, y, z, vx: Math.cos(angle)*velocity, vz: Math.sin(angle)*velocity, vy: 1.25 + index%7*.61,
+      life, duration: life, color: palette[index%palette.length], size: shatter ? .20 : .12, phase: angle,
+    });
   }
+}
+function pulse(x, y, z, color, duration = .47) {
+  state.effects.push({ x, y, z, color, life: duration, duration, ring: true });
+}
+function recordTrail(dt) {
+  state.trailTime += dt;
+  if (state.trailTime < .035) return;
+  state.trailTime %= .035;
+  state.trail.unshift({ x: state.x, y: state.y, z: state.z });
+  if (state.trail.length > 11) state.trail.pop();
+}
+function updateEffects(dt) {
+  for (const effect of state.effects) {
+    effect.life -= dt;
+    if (effect.ring) continue;
+    effect.x += effect.vx * dt;
+    effect.y += effect.vy * dt;
+    effect.z += effect.vz * dt;
+    effect.vy -= 9 * dt;
+  }
+  state.effects = state.effects.filter((effect) => effect.life > 0);
 }
 function update(realDt) {
   const stage = activeStage();
@@ -500,13 +552,13 @@ function update(realDt) {
   state.animation += state.speed * realDt / ballRadius;
   const steerDirection = Number(input.keys.has("ArrowRight") || input.keys.has("KeyD")) -
     Number(input.keys.has("ArrowLeft") || input.keys.has("KeyA"));
-  state.targetX = clamp(state.targetX + steerDirection * 11.5 * realDt, laneX(0), laneX(lanes - 1));
+  state.targetX = clamp(state.targetX + steerDirection * 28 * realDt, laneX(0), laneX(lanes - 1));
   const oldX = state.x;
-  state.x = mix(state.x, state.targetX, 1 - Math.exp(-23 * dt));
+  state.x = mix(state.x, state.targetX, 1 - Math.exp(-60 * realDt));
   state.lean = mix(state.lean, clamp((state.x - oldX) / realDt * -.035, -.47, .47), 1 - Math.exp(-11 * realDt));
   state.squash = mix(state.squash, state.grounded ? 1 : 1 + clamp(state.vy * .011, -.08, .14), 1 - Math.exp(-18 * realDt));
   state.recoil *= Math.exp(-14 * realDt);
-  cameraX = mix(cameraX, state.x * .18, 1 - Math.exp(-6 * realDt));
+  cameraX = mix(cameraX, state.x * .82, 1 - Math.exp(-14 * realDt));
   const row = Math.floor(state.z / tileLength);
   const lane = clamp(Math.round(state.x / laneWidth + centerLane), 0, lanes - 1);
   const tile = stage.rows[row]?.[lane] || "-";
@@ -518,7 +570,8 @@ function update(realDt) {
     state.grounded = false;
     state.coyote = 0;
     input.jumpBuffer = 0;
-    burst(state.x, .12, state.z, stage.color);
+    burst(state.x, .12, state.z, stage.color, 20);
+    pulse(state.x, .08, state.z, "#ff77a8");
     tone(310, .21, "sine", .34, 670);
   } else if (input.jumpBuffer > 0 && (state.grounded || state.coyote > 0)) {
     state.vy = 8.7;
@@ -546,20 +599,20 @@ function update(realDt) {
       state.grounded = true;
     }
   }
-  if (state.y < -2.8) {
-    fail("コースアウト");
+  if (state.y < -.64) {
+    fail("fall");
     return;
   }
   for (let hazardRow = Math.max(0, row - 1); hazardRow <= row + 1; hazardRow++) {
     const distance = Math.abs(state.z - (hazardRow + .5) * tileLength);
-    if (distance > 1.07) continue;
+    if (distance > hazardHalfDepth + ballRadius) continue;
     const hazardTiles = stage.rows[hazardRow] || newRow;
     for (let hazardLane = 0; hazardLane < lanes; hazardLane++) {
       const kind = hazardTiles[hazardLane];
       if (kind !== "H" && kind !== "x") continue;
       const height = obstacleHeight(kind);
-      if (Math.abs(state.x - laneX(hazardLane)) < .87 && state.y < height && state.y + ballRadius * 2 > 0) {
-        fail("障害物にヒット");
+      if (Math.abs(state.x - laneX(hazardLane)) < hazardHalfWidth + ballRadius && state.y < height && state.y + ballRadius * 2 > 0) {
+        fail("impact");
         return;
       }
     }
@@ -568,25 +621,21 @@ function update(realDt) {
     const key = row * lanes + lane;
     if (!state.collected.has(key)) {
       state.collected.add(key);
-      burst(laneX(lane), .92, (row + .5) * tileLength, "#ffe39b");
+      burst(laneX(lane), .92, (row + .5) * tileLength, "#ffcc42", 19);
+      pulse(laneX(lane), .07, (row + .5) * tileLength, "#ffd050");
       tone(720, .2, "sine", .30, 1080);
     }
   }
   if (tile === "C" && state.grounded && (state.checkpoint?.row ?? -1) < row) {
     state.checkpoint = { row, z: row * tileLength + .2, lane, gems: [...state.collected] };
-    burst(state.x, .32, state.z, "#a5a1ff");
+    burst(state.x, .32, state.z, "#a47bf6", 26);
+    pulse(state.x, .07, state.z, "#bd8cff", .67);
     announce("チェックポイント");
     tone(440, .32, "sine", .25);
     tone(660, .28, "sine", .23, 660, .085);
   }
-  for (const effect of state.effects) {
-    effect.x += effect.vx * dt;
-    effect.y += effect.vy * dt;
-    effect.z += effect.vz * dt;
-    effect.vy -= 8 * dt;
-    effect.life -= dt;
-  }
-  state.effects = state.effects.filter((effect) => effect.life > 0);
+  recordTrail(realDt);
+  updateEffects(realDt);
   if (messageTime > 0 && (messageTime -= realDt) <= 0) ui.toast.hidden = true;
   updateHud();
   if (state.z >= stage.finish) finish();
@@ -616,25 +665,38 @@ function render() {
   const renderer = gameScene();
   if (!renderer || !canvas.clientWidth || !canvas.clientHeight) return;
   const stage = activeStage();
-  const menu = state.mode === "menu";
   const aspect = canvas.clientWidth / canvas.clientHeight;
   const compact = aspect < 1;
-  const time = reducedMotion.matches && menu ? 0 : clock;
-  const cursor = menu ? 6.8 + Math.sin(time*.46)*.42 : state.z;
-  const recoil = !menu && !reducedMotion.matches ? state.recoil : 0;
-  const eye = menu ? [-5.6+Math.sin(time*.38)*.62, 3.35, cursor-6.2] : [cameraX, 6.25+recoil, cursor-7.6];
-  const target = menu ? [0, .25, cursor+2.85] : [cameraX, .72, cursor+3.1];
-  const view = spatial.camera(eye, target, aspect, menu ? (compact ? 1.16 : 1.9) : (compact ? 1.24 : 1.72),
-    menu && !compact ? .35 : 0, menu ? (compact ? -.24 : -.04) : .04);
+  const moving = !reducedMotion.matches;
+  const time = clock;
+  if (state.mode === "menu") {
+    const screen = canvasUI.screen();
+    const pan = moving ? Math.sin(time*.28)*.75 : 0;
+    const eye = [pan,3.7,-13.8];
+    const target = [0,1.7,3.2];
+    const view = spatial.camera(eye,target,aspect,Math.min(1.71,aspect*2.68));
+    courseScene.lobby(renderer,view,stage,time,screen,compact);
+    canvasUI.draw(renderer,canvas);
+    return;
+  }
+  const end = state.end;
+  const recoil = moving ? state.recoil : 0;
+  const fall = moving && end?.kind === "fall" ? Math.min(1,end.time) : 0;
+  const shake = moving && end?.kind === "impact" ? Math.sin(end.time*69)*Math.max(0,.34-end.time) : 0;
+  const cursor = state.z;
+  const eye = [cameraX+shake, 8.35+recoil-fall*3, cursor-12.4];
+  const target = [cameraX*.76, .70-fall*6.2, cursor+4.8];
+  const view = spatial.camera(eye, target, aspect, Math.min(1.69,1.98*aspect),0,.035);
   const currentRow = Math.floor(cursor / tileLength);
-  const ball = menu
-    ? { x: -.38 + Math.sin(time*.84)*.53, y: .07 + Math.sin(time*1.8)*.045, z: cursor, roll: time*2.4, squash: 1, lean: -.19 }
-    : { x: state.x, y: state.y, z: state.z, roll: state.animation, squash: state.squash, lean: state.lean };
+  const ball = end?.kind === "impact" ? null
+    : { x: state.x, y: state.y, z: state.z, roll: state.animation, squash: state.squash, lean: state.lean,
+        radius: ballRadius, trail: state.trail, falling: end?.kind === "fall" };
 
   courseScene.draw(renderer, view, stage, stage.rows, time, {
     start: Math.max(0,currentRow-5), end: Math.min(stage.rows.length-1,currentRow+21),
-    ball, collected: menu ? null : state.collected, effects: menu ? null : state.effects,
+    ball, collected: state.collected, effects: state.effects,
   });
+  canvasUI.draw(renderer,canvas);
 }
 
 let previous = 0;
@@ -644,7 +706,7 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 function frame(now) {
   const dt = previous ? clamp((now - previous) / 1000, 0, .065) : 0;
   previous = now;
-  if (state.mode === "playing" || (state.mode === "menu" && !reducedMotion.matches)) clock += dt;
+  if (["playing","falling","impact","clear"].includes(state.mode) || (state.mode === "menu" && !reducedMotion.matches)) clock += dt;
   if (state.mode === "playing") {
     if (state.track) {
       accumulator = clamp(trackPlayer.currentTime - state.seek - state.elapsed, 0, .18);
@@ -656,8 +718,10 @@ function frame(now) {
   } else {
     accumulator = 0;
   }
+  if (state.mode === "falling" || state.mode === "impact") updateFailure(dt);
+  if (state.mode === "clear") updateEffects(dt);
   if (state.mode === "editor") renderEditor(dt);
   else render();
   window.requestAnimationFrame(frame);
 }
-window.requestAnimationFrame(frame);
+document.addEventListener("DOMContentLoaded", () => window.requestAnimationFrame(frame), { once: true });

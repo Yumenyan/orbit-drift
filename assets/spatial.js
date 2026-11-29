@@ -53,31 +53,50 @@ const spatial = (() => {
     uniform vec3 sky, haze, accent, forward;
     uniform float aspect, time, workshop;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
+    float softCircle(vec2 p, vec2 center, vec2 stretch, float radius) {
+      return 1. - smoothstep(radius-.009,radius+.009,length((p-center)*stretch));
+    }
+    float cloud(vec2 p) {
+      float base = softCircle(p,vec2(.0,-.095),vec2(1.,2.15),.35);
+      float lobes = max(softCircle(p,vec2(-.20,-.02),vec2(1.,1.),.15),
+                       softCircle(p,vec2(.00,.066),vec2(1.,1.),.20));
+      return max(base,max(lobes,softCircle(p,vec2(.205,.003),vec2(1.,1.),.163)));
+    }
     void main() {
       vec2 p = vec2(uv.x * aspect, uv.y);
-      float horizon = workshop > .5 ? -.55 : -.27 + forward.y * .65;
-      vec3 col = mix(sky, haze, .58 * exp(-abs(p.y-horizon)*2.25));
-      vec2 q = p - vec2(.38*aspect, .35);
-      float d = length(q);
-      float planet = 1. - smoothstep(.277,.283,d);
-      float sweep = sin(q.y * 87. + q.x * 19. + sin(q.x * 16.) * .45);
-      float surface = (.43 + .22 * sweep + .32 * smoothstep(-.20,.15,q.y-q.x)) * planet;
-      float rim = exp(-abs(d-.283)*104.);
-      float atmosphere = exp(-d*5.0);
-      vec2 ring = mat2(.94,.342,-.342,.94) * q;
-      float ringDist = length(vec2(ring.x,ring.y * 3.7));
-      float rings = step(.32,ringDist) * (1.-smoothstep(.55,.56,ringDist)) *
-                    (.12 + .17 * sin(ringDist*145.)) * (1. - planet * step(0.,ring.y));
-      vec2 coord = p * 111. + forward.xz * 12.;
-      vec2 grid = floor(coord);
-      float random = hash(grid);
-      vec2 offset = vec2(hash(grid + 4.), hash(grid + 19.)) * .7 + .15;
-      float star = (1.-smoothstep(.025,.225,length(fract(coord)-offset))) * step(.979,random);
-      col += star * (.46 + .3 * sin(time * .55 + random * 140.)) * (1.-planet);
-      col += accent * (atmosphere*.39 + surface*.57 + rim*.21 + rings*.43) * (1.-workshop*.80);
-      col += haze * .11 * exp(-abs(p.y-horizon)*15.);
-      col *= 1. - .30 * smoothstep(.22, 1.7, length(p));
-      col += (hash(gl_FragCoord.xy)-.5)/224.;
+      vec3 col = mix(haze, sky, smoothstep(-.75,.92, p.y)*.88);
+      vec2 sun = p-vec2(.54*aspect,.48);
+      float sunLength = length(sun);
+      col = mix(col, vec3(1.,.93,.67), .34 * exp(-sunLength*2.4) + .86 * (1.-smoothstep(.165,.177,sunLength)));
+      float ray = cos(12.*atan(sun.y,sun.x)+time*.055);
+      col = mix(col,vec3(1.,.98,.85),.12*smoothstep(.64,.92,ray)*exp(-sunLength*1.45));
+      for (int i=0;i<5;i++) {
+        float f = float(i);
+        float side = mod(f,2.)*2.-1.;
+        vec2 center = vec2(side*(.25+mod(f,3.)*.21)*aspect - forward.x*.33 + sin(time*.13+f)*.037,
+                           -.30+mod(f*1.3,2.1)*.33 + forward.y*.32);
+        vec2 pos = (p-center) / (.66+mod(f,3.)*.17);
+        float body = cloud(pos);
+        float shade = smoothstep(-.24,.21,pos.y);
+        col = mix(col,mix(mix(vec3(.86,.91,1.),haze,.36),vec3(1.,.99,.99),shade),body*(.83+mod(f,2.)*.12));
+      }
+      vec2 arc = p-vec2(.64*aspect-forward.x*.23,-.79);
+      float rainbow = length(arc);
+      for (int i=0;i<4;i++) {
+        float f = float(i);
+        float dist = abs(rainbow - (.49+f*.034));
+        vec3 tint = f<.5 ? vec3(.55,.82,1.) : f<1.5 ? vec3(.68,.94,.83) : f<2.5 ? vec3(1.,.95,.65) : vec3(1.,.73,.85);
+        col = mix(col,tint,(1.-smoothstep(.010,.019,dist))*.80);
+      }
+      vec2 cells = p*8.8+forward.xz*1.6;
+      vec2 key = floor(cells);
+      float rnd = hash(key);
+      vec2 spark = abs(fract(cells)-vec2(.36,.55));
+      float twinkle = (1.-smoothstep(.028,.105,spark.x+spark.y))*step(.81,rnd)*(.72+sin(time*1.9+rnd*124.)*.28);
+      col = mix(col,vec3(1.), twinkle*.79);
+      col = mix(col,mix(sky,haze,.61),workshop*.12);
+      col += (hash(gl_FragCoord.xy)-.5)/280.;
+      col += accent*.008;
       gl_FragColor = vec4(col,1.);
     }
   `;
@@ -111,7 +130,7 @@ const spatial = (() => {
       float diffuse = max(dot(n,light),0.);
       float spec = pow(max(dot(n,normalize(light+v)),0.),28.);
       float rim = pow(1. - max(dot(n,v),0.), 3.);
-      vec3 lit = vColor * (.39 + .67*diffuse) + vec3(.86,.95,1.) * spec*.23 + accent*rim*.12;
+      vec3 lit = vColor * (.66 + .41*diffuse) + vec3(.86,.95,1.) * spec*.29 + accent*rim*.085;
       vec3 col = mix(lit, vColor * 1.18, glow);
       float fog = smoothstep(13.,77.,depth) * .94;
       gl_FragColor = vec4(mix(col,haze,fog),1.);
@@ -148,6 +167,7 @@ const spatial = (() => {
   ];
   const quad = [0,1,2,0,2,3];
   const sphere = [];
+  const coarseSphere = [];
   const spherePoint = (i, j) => {
     const a = Math.PI * i / 16, b = Math.PI * 2 * j / 28;
     return [Math.sin(a)*Math.cos(b), Math.cos(a), Math.sin(a)*Math.sin(b)];
@@ -157,6 +177,12 @@ const spatial = (() => {
       const panel = [spherePoint(i,j), spherePoint(i+1,j), spherePoint(i+1,j+1), spherePoint(i,j+1)];
       const band = j % 7 === 0 ? 2 : i === 7 || i === 8 ? 1 : (i + Math.floor(j/7)) % 2 ? 0 : 3;
       for (const k of quad) sphere.push([panel[k], band]);
+    }
+  }
+  for (let i=0; i<16; i+=2) {
+    for (let j=0; j<28; j+=4) {
+      const vertices = [spherePoint(i,j),spherePoint(i+2,j),spherePoint(i+2,j+4),spherePoint(i,j+4)];
+      for (const index of quad) coarseSphere.push(vertices[index]);
     }
   }
 
@@ -218,7 +244,7 @@ const spatial = (() => {
     }
 
     function ball(x, y, z, radius, roll, squash, side, tint) {
-      const paint = [color("#e2edf8"), color(tint), color("#21334c"), color("#a4bed3")];
+      const paint = [color("#fff7d4"), color(tint), color("#f86da6"), color("#fefefe")];
       const sin = Math.sin(roll), cos = Math.cos(roll);
       const tilt = Math.sin(side), lean = Math.cos(side);
       const ry = radius * squash, rx = radius / Math.sqrt(squash);
@@ -227,6 +253,11 @@ const spatial = (() => {
         const px = a*lean-ny*tilt, py = a*tilt+ny*lean;
         vertex(x+px*rx,y+py*ry,z+nz*rx,px,py,nz,paint[index],index === 1 ? .45 : 0);
       }
+    }
+
+    function orb(x, y, z, sx, sy, sz, hex, emission = 0) {
+      const paint = color(hex);
+      for (const [a,b,c] of coarseSphere) vertex(x+a*sx,y+b*sy,z+c*sz,a,b,c,paint,emission);
     }
 
     function begin(next, palette) {
@@ -276,7 +307,44 @@ const spatial = (() => {
       for (const attribute of attributes) gl.disableVertexAttribArray(attribute);
     }
 
-    return { begin, draw, box, triangle, ball, diamond };
+    const overlayProgram = program(gl, skyVertex, `
+      precision mediump float;
+      uniform sampler2D panel;
+      varying vec2 uv;
+      void main() { gl_FragColor = texture2D(panel, vec2(.5 + uv.x*.5, .5 - uv.y*.5)); }
+    `);
+    const overlayPoint = gl.getAttribLocation(overlayProgram, "point");
+    const panelLocation = gl.getUniformLocation(overlayProgram, "panel");
+    const overlayTexture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, overlayTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    let overlayRevision = -1;
+    function composite(surface, revision) {
+      if (gl.isContextLost()) return;
+      gl.disable(gl.DEPTH_TEST);
+      gl.useProgram(overlayProgram);
+      gl.bindBuffer(gl.ARRAY_BUFFER, background);
+      gl.enableVertexAttribArray(overlayPoint);
+      gl.vertexAttribPointer(overlayPoint,2,gl.FLOAT,false,0,0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D,overlayTexture);
+      gl.uniform1i(panelLocation,0);
+      if (overlayRevision !== revision) {
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,surface);
+        overlayRevision = revision;
+      }
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+      gl.disable(gl.BLEND);
+      gl.disableVertexAttribArray(overlayPoint);
+    }
+
+    return { begin, draw, composite, box, triangle, ball, orb, diamond };
   }
 
   return { create, camera, ray, hitBox, dot };

@@ -42,7 +42,7 @@ const orbitFormat = (() => {
 
   function course(data, base = location.href) {
     if (!data || data.format !== fileType || data.version !== 1) {
-      throw new Error("ORBIT DRIFTのコースファイル（.orbit）を選んでください。");
+      throw new Error("ORBITのコースファイル（.orbit）を選んでください。");
     }
     const name = typeof data.name === "string" ? data.name.trim() : "";
     if (name.length < 1 || name.length > 40) throw new Error("コース名は1〜40文字で入力してください。");

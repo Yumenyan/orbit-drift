@@ -112,6 +112,10 @@ async function loadRepositoryLibrary() {
 
 byId("music-form").addEventListener("submit", (event) => {
   event.preventDefault();
+  if (!studio.catalogUrl.value.trim()) {
+    notice(studio.musicStatus, "曲一覧のURLを入力してください。", "error");
+    return;
+  }
   loadLibrary(studio.catalogUrl.value, true).catch((error) => {
     if (error.name !== "AbortError") notice(studio.musicStatus, error.message, "error");
   });
@@ -286,6 +290,10 @@ async function loadCourseUrl(inputUrl, fromLink = false) {
 }
 byId("course-form").addEventListener("submit", (event) => {
   event.preventDefault();
+  if (!studio.courseUrl.value.trim()) {
+    notice(studio.status, "コースのURLを入力してください。", "error");
+    return;
+  }
   loadCourseUrl(studio.courseUrl.value).catch((error) => notice(studio.status, error.message, "error"));
 });
 studio.file.addEventListener("change", async () => {

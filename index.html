@@ -3,10 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#060c21">
+  <meta name="theme-color" content="#aeeeff">
   <meta name="description" content="空に浮かぶコースを駆け抜ける、ブラウザで遊べる3Dボールアクション。">
-  <title>ORBIT DRIFT | 3Dボールアクション</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1519'/%3E%3Ccircle cx='16' cy='16' r='9' fill='%23ffbf78'/%3E%3Cellipse cx='16' cy='16' rx='14' ry='5' transform='rotate(-30 16 16)' fill='none' stroke='%23bffbe9' stroke-width='2'/%3E%3C/svg%3E">
+  <title>ORBIT | 3Dボールアクション</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='9' fill='%23ff8fba' stroke='%2332245e' stroke-width='2'/%3E%3Cpath d='M16 5l3.1 7.8L27 16l-7.9 3.2L16 27l-3.1-7.8L5 16l7.9-3.2Z' fill='%23fffaef'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@700&amp;family=M+PLUS+Rounded+1c:wght@800;900&amp;family=Mochiy+Pop+One&amp;family=Rubik:wght@700&amp;display=swap">
   <link rel="stylesheet" href="./assets/style.css">
   <script defer src="./assets/formats.js"></script>
   <script defer src="./assets/spatial.js"></script>
@@ -14,11 +17,12 @@
   <script defer src="./assets/game.js"></script>
   <script defer src="./assets/editor-camera.js"></script>
   <script defer src="./assets/editor.js"></script>
+  <script defer src="./assets/canvas-ui.js"></script>
 </head>
 <body data-mode="menu">
   <main class="app">
     <header class="topbar">
-      <div class="brand"><span class="orbital" aria-hidden="true"></span> ORBIT DRIFT</div>
+      <div class="brand"><span class="orbital" aria-hidden="true"></span> ORBIT</div>
       <div class="top-actions">
         <button class="utility edit-button" id="editor-button" type="button">ステージエディター</button>
         <button class="utility" id="pause-button" type="button" hidden aria-label="一時停止"><span aria-hidden="true">Ⅱ</span></button>
@@ -29,8 +33,8 @@
       </div>
     </header>
 
-    <section class="viewport" aria-label="ORBIT DRIFT ゲーム画面">
-      <canvas id="world" aria-hidden="true"></canvas>
+    <section class="viewport" aria-label="ORBIT ゲーム画面">
+      <canvas id="world" aria-label="3Dゲーム画面"></canvas>
       <p class="graphics-status" role="status">3D描画にはWebGLが有効なブラウザが必要です。</p>
 
       <section class="intro" id="menu" aria-labelledby="game-title">
@@ -78,7 +82,7 @@
         </div>
         <details class="music-source" id="music-source">
           <summary>曲一覧の設定</summary>
-          <form id="music-form" class="file-form">
+          <form id="music-form" class="file-form" novalidate>
             <label class="sr-only" for="catalog-url">曲一覧CSVのURL</label>
             <input id="catalog-url" type="url" placeholder="https://github.com/…/tracks.csv" required>
             <button class="secondary" type="submit">読み込む</button>
@@ -131,7 +135,7 @@
             <h2 id="course-heading">コース設定</h2>
             <div class="settings">
               <label>コース名 <input id="course-name" maxlength="40" required></label>
-              <label>空 <select id="course-theme"><option value="day">昼</option><option value="sunset">夕方</option><option value="night">夜</option></select></label>
+              <label>空 <select id="course-theme"><option value="day">ソーダ</option><option value="sunset">ピーチ</option><option value="night">ラベンダー</option></select></label>
               <label>BPM <input id="course-bpm" type="number" min="60" max="240" step="any" required></label>
               <label>BGM <select id="course-track"><option value="">コース標準曲</option></select></label>
             </div>
@@ -147,7 +151,7 @@
                 <select id="template-stage"></select>
                 <button class="secondary" id="copy-stage" type="button">複製</button>
               </div>
-              <form id="course-form" class="file-form">
+              <form id="course-form" class="file-form" novalidate>
                 <label class="sr-only" for="course-url">GitHub上のコースのURL</label>
                 <input id="course-url" type="url" placeholder="https://github.com/…/course.orbit" required>
                 <button class="secondary" type="submit">開く</button>
@@ -160,7 +164,7 @@
     </section>
 
     <footer class="control-bar">
-      <div class="key-help"><span>マウス / <kbd>←</kbd> <kbd>→</kbd> 左右移動</span><span>クリック / <kbd>SPACE</kbd> ジャンプ</span><span><kbd>ESC</kbd> 一時停止</span></div>
+      <div class="key-help"><span>マウス / <kbd>←</kbd> <kbd>→</kbd> 左右移動</span><span><kbd>SPACE</kbd> ジャンプ（任意）</span><span><kbd>ESC</kbd> 一時停止</span></div>
       <div class="touch-help">横にドラッグで移動 · ボタンでジャンプ</div>
     </footer>
     <noscript>プレイするにはブラウザでJavaScriptを有効にしてください。</noscript>

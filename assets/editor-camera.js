@@ -2,7 +2,7 @@
 
 const editorView = byId("course-view");
 const editorScene = mountScene(editorView);
-const editorCamera = { yaw: -.36, pitch: .84, distance: 19, row: 1 };
+const editorCamera = { yaw: -.36, pitch: .84, distance: 23, row: 1 };
 const rowOffset = customStartRows.length;
 let cameraRow = 1;
 let editorTime = 0;
@@ -11,7 +11,7 @@ let editorPointer = null;
 let orbitMode = false;
 
 function resetEditorCamera(row = 0) {
-  Object.assign(editorCamera, { yaw: -.36, pitch: .84, distance: 19, row: row + 1 });
+  Object.assign(editorCamera, { yaw: -.36, pitch: .84, distance: 23, row: row + 1 });
   cameraRow = editorCamera.row;
   editorHover = null;
 }
@@ -22,7 +22,8 @@ function editorViewpoint() {
   const center = [0, 0, (rowOffset + cameraRow + .5) * tileLength];
   const ground = distance * Math.cos(pitch);
   const eye = [Math.sin(yaw)*ground, distance*Math.sin(pitch), center[2]-Math.cos(yaw)*ground];
-  return spatial.camera(eye,center,aspect,Math.min(1.64,aspect*2.02));
+  const compact = editorView.clientWidth < 775 || editorView.clientHeight < 550;
+  return spatial.camera(eye,center,aspect,Math.min(1.60,aspect*2.33),compact ? 0 : -.20,compact ? .20 : 0);
 }
 
 function editorRange() {
@@ -43,6 +44,7 @@ function renderEditor(dt) {
   courseScene.draw(renderer, editorViewpoint(), themes[studio.theme.value], courseRows, editorTime, {
     ...editorRange(), editor: true, selection, hover, previewBall: true,
   });
+  canvasUI.draw(renderer,editorView);
 }
 
 function hitCell(event) {
@@ -61,9 +63,10 @@ function hitCell(event) {
       const kind = rows[row][lane];
       if (kind !== "H" && kind !== "x" && kind !== "*") continue;
       const x = laneX(lane);
-      const extent = kind === "*" ? .34 : .59;
+      const extent = kind === "*" ? .34 : hazardHalfWidth;
+      const depth = kind === "*" ? .34 : hazardHalfDepth;
       const top = kind === "*" ? 1.58 : obstacleHeight(kind);
-      const hit = spatial.hitBox(view.eye,ray,[x-extent,0,z-extent],[x+extent,top,z+extent]);
+      const hit = spatial.hitBox(view.eye,ray,[x-extent,0,z-depth],[x+extent,top,z+depth]);
       if (hit < best && hit < floor) {
         best = hit;
         result = { row, lane };
