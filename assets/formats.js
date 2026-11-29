@@ -3,7 +3,7 @@
 const orbitFormat = (() => {
   const fileType = "orbit-drift-course";
   const themes = Object.freeze({ day: "昼", sunset: "夕方", night: "夜" });
-  const limits = Object.freeze({ minBpm: 60, maxBpm: 240, maxRows: 400 });
+  const limits = Object.freeze({ minBpm: 60, maxBpm: 240, maxRows: 3000 });
   const trackId = /^[a-z0-9][a-z0-9_-]{0,49}$/i;
 
   function bpm(value) {
@@ -48,13 +48,34 @@ const orbitFormat = (() => {
     if (name.length < 1 || name.length > 40) throw new Error("コース名は1〜40文字で入力してください。");
     if (!Object.hasOwn(themes, data.theme)) throw new Error("空は昼・夕方・夜から選んでください。");
     if (!Array.isArray(data.rows) || data.rows.length < 4 || data.rows.length > limits.maxRows ||
-        !data.rows.every((row) => typeof row === "string" && /^[.*+CxH-]{5}$/.test(row))) {
+        !data.rows.every((row) => typeof row === "string" && row.length === 5 &&
+          [...row].every((tile) => ".*+CxH-".includes(tile) || Object.hasOwn(orbitChart.kinds,tile)))) {
       throw new Error(`コースは5レーン、4〜${limits.maxRows}行で作ってください。`);
     }
     const clean = { format: fileType, version: 1, name, theme: data.theme, bpm: bpm(data.bpm), rows: [...data.rows] };
     if (data.music != null) {
       if (typeof data.music.catalog !== "string" || !data.music.catalog.trim()) throw new Error("曲一覧CSVのURLを指定してください。");
       clean.music = { catalog: resource(data.music.catalog, base), track: requireId(data.music.track) };
+    }
+    if (data.chart != null) {
+      const title = typeof data.chart.title === "string" ? data.chart.title.trim() : "";
+      const duration = data.chart.duration == null ? null : Number(data.chart.duration);
+      const offset = Number(data.chart.offset ?? 0);
+      if (!title || title.length > 90 || (duration !== null && (!Number.isFinite(duration) || duration < 2 || duration > orbitChart.limits.maxDuration)) ||
+          !Number.isFinite(offset) || offset < 0 || offset > 30 || (duration !== null && offset >= duration)) {
+        throw new Error("譜面の曲名、長さ、開始位置を確認してください。");
+      }
+      const media = (ref,isAudio) => {
+        if (typeof ref?.key === "string" && /^[a-f0-9-]{32,36}$/i.test(ref.key)) return { key:ref.key };
+        const mime = isAudio ? /^(audio\/[a-z0-9.+-]+|application\/octet-stream)$/i : /^image\/(png|jpeg|webp)$/i;
+        const max = isAudio ? orbitChart.limits.maxAudio : orbitChart.limits.maxJacket;
+        if (!mime.test(ref?.mime) || typeof ref.data !== "string" || !ref.data.length || ref.data.length>Math.ceil(max/3)*4 ||
+            ref.data.length%4 || !/^[a-z0-9+/]+={0,2}$/i.test(ref.data)) throw new Error("譜面のメディア情報を確認してください。");
+        return { mime:ref.mime, data:ref.data };
+      };
+      clean.chart = {title,duration,offset};
+      if (data.chart.audio) clean.chart.audio = media(data.chart.audio,true);
+      if (data.chart.jacket) clean.chart.jacket = media(data.chart.jacket,false);
     }
     return clean;
   }
@@ -108,19 +129,22 @@ const orbitFormat = (() => {
         if (!title || !get("file")) throw new Error("曲名と音声ファイルを指定してください。");
         const offset = Number(get("offset_ms") || 0);
         if (!Number.isFinite(offset) || offset < 0 || offset > 30000) throw new Error("offset_msは0〜30000で指定してください。");
-        return { id, title, bpm: bpm(get("bpm")), file: resource(get("file"), base), offset: offset / 1000 };
+        const course = get("course"), jacket = get("jacket");
+        return { id, title, bpm: bpm(get("bpm")), file: resource(get("file"), base), offset: offset / 1000,
+          course: course ? resource(course,base) : null, jacket: jacket ? resource(jacket,base) : null };
       } catch (error) {
         throw new Error(`CSV（データ行 ${index + 1}）: ${error.message}`);
       }
     });
   }
 
-  async function read(url, signal) {
+  async function read(url, signal, maxSize = 1024 * 1024) {
     const response = await fetch(url, { signal, credentials: "omit" });
     if (!response.ok) throw new Error(`ファイルを取得できませんでした（HTTP ${response.status}）。`);
-    const text = await response.text();
-    if (text.length > 1024 * 1024) throw new Error("ファイルは1MB以下にしてください。");
-    return text;
+    if (Number(response.headers.get("Content-Length"))>maxSize) throw new Error("ファイルの容量が上限を超えています。");
+    const contents=await response.blob();
+    if (contents.size>maxSize) throw new Error("ファイルの容量が上限を超えています。");
+    return contents.text();
   }
 
   return { fileType, themes, limits, course, resource, catalog, read };

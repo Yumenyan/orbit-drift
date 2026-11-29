@@ -150,7 +150,8 @@ editorView.addEventListener("keydown", (event) => {
   const index = /^Digit([1-7])$/.exec(event.code)?.[1];
   if (index) {
     event.preventDefault();
-    setPaint(tileKinds[Number(index)-1].key);
+    const tile=tileKinds[palettePage*paletteSize+Number(index)-1];
+    if(tile) setPaint(tile.key);
     return;
   }
   const actions = {
@@ -164,6 +165,8 @@ editorView.addEventListener("keydown", (event) => {
     KeyF: () => resetEditorCamera(selectedRow),
     Home: () => selectByKeyboard(0,selectedLane),
     End: () => selectByKeyboard(rows.length-1,selectedLane),
+    PageUp: () => movePalette(-1),
+    PageDown: () => movePalette(1),
     Space: () => paintCell({ row: selectedRow, lane: selectedLane }),
     Enter: () => paintCell({ row: selectedRow, lane: selectedLane }),
   };

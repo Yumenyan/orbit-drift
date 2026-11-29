@@ -12,8 +12,11 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@700&amp;family=M+PLUS+Rounded+1c:wght@800;900&amp;family=Mochiy+Pop+One&amp;family=Rubik:wght@700&amp;display=swap">
   <link rel="stylesheet" href="./assets/style.css">
   <script defer src="./assets/formats.js"></script>
+  <script defer src="./assets/chart.js"></script>
+  <script defer src="./assets/chart-media.js"></script>
   <script defer src="./assets/spatial.js"></script>
   <script defer src="./assets/course-scene.js"></script>
+  <script defer src="./assets/gimmicks.js"></script>
   <script defer src="./assets/game.js"></script>
   <script defer src="./assets/editor-camera.js"></script>
   <script defer src="./assets/editor.js"></script>
@@ -75,11 +78,6 @@
       <h2 id="stages-title">ステージ選択</h2>
       <div class="stages" id="stages"></div>
       <div class="music-panel">
-        <div class="music-meta">
-          <label for="play-track">BGM</label>
-          <select id="play-track"><option value="">コース標準曲</option></select>
-          <span class="bpm" id="menu-bpm"></span>
-        </div>
         <details class="music-source" id="music-source">
           <summary>曲一覧の設定</summary>
           <form id="music-form" class="file-form" novalidate>
@@ -140,6 +138,11 @@
               <label>BGM <select id="course-track"><option value="">コース標準曲</option></select></label>
             </div>
             <div class="editor-actions">
+              <label class="file-upload secondary">曲から譜面を作る<input id="chart-audio" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac"></label>
+              <label class="file-upload secondary">ジャケットを設定<input id="chart-jacket" type="file" accept="image/png,image/jpeg,image/webp"></label>
+              <label>曲名 <input id="chart-title" maxlength="90"></label>
+              <label>最初の拍 (ms) <input id="chart-offset" type="number" min="0" max="30000" step="1"></label>
+              <label>移動先の行 <input id="chart-jump-row" type="number" min="1" step="1"></label>
               <button class="primary" id="test-course" type="button">テストプレイ</button>
               <button class="secondary" id="save-course" type="button">.orbit保存</button>
             </div>

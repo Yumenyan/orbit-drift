@@ -19,10 +19,74 @@ const courseScene = (() => {
     }
   }
 
-  function tile(g, stage, kind, x, z, lane, row, time, editor, collected) {
+  function gimmickTile(g,kind,x,z,row,lane,time,phase) {
+    const gimmick=orbitChart.kinds[kind];
+    if(!gimmick) return;
+    const color=gimmick.color, white="#fffaf3";
+    const plate=(paint,w=1.30,d=1.26)=>g.box(x,.041,z,w,.029,d,paint,.30);
+    const arrow=(side,zOffset)=>{
+      const y=.091, xx=x+side*.19, zz=z+zOffset;
+      g.triangle([xx+side*.66,y,zz],[xx-side*.46,y,zz-.39],[xx-side*.46,y,zz+.39],white,.92);
+    };
+    if(kind==="M"){
+      outline(g,x,.061,z,1.34,.77,.047,color);
+      const moving=movingBarrierX(row,lane,phase);
+      g.box(moving,.83,z,.94,.83,.56,color,.32);
+      g.box(moving,1.65,z,.99,.10,.61,white,.54);
+      g.box(moving,.84,z-.562,.74,.06,.014,white,.87);
+    } else if(kind==="T"){
+      const on=laserOn(row,phase);
+      plate("#f69ab4",1.28,.26);
+      for(const sign of [-1,1]) g.box(x+sign*1.27,.54,z,.112,.54,.22,color,.40);
+      if(on) g.box(x,.71,z,1.28,.054,.066,color,1);
+      else g.box(x,.17,z,1.26,.020,.029,white,.24);
+    } else if(kind==="O"){
+      for(const sign of [-1,1]) g.box(x+sign*1.18,1.02,z,.13,1.02,.88,color,.22);
+      g.box(x,2.12,z,1.33,.22,.94,color,.30);
+      g.box(x,2.31,z,1.33,.052,.91,white,.61);
+      outline(g,x,.065,z,1.27,.91,.041,color);
+    } else if(kind==="P"){
+      plate("#d9c5ff",1.17,1.09);
+      for(let i=0;i<3;i++){
+        const size=.36+i*.29+(Math.sin(time*4+i)*.038);
+        pulseRing(g,x,.079+i*.008,z,size,size*.93,.13,i===1?white:color);
+      }
+      g.diamond(x,.49+Math.sin(time*3)*.11,z,.17,time*2.8,white,.86);
+    } else if(kind==="K" || kind==="V" || kind==="B"){
+      plate(color,1.04,1.00);
+      pulseRing(g,x,.10,z,.65,.66,.2,white);
+      const y=.53+Math.sin(time*4+row)*.085;
+      if(kind==="K"){
+        g.diamond(x,y,z,.25,time*2,color,.84);
+        outline(g,x,.12,z,.78,.78,.036,white);
+      } else if(kind==="V"){
+        for(const sign of [-1,1]) g.box(x+sign*.26,y,z,.10,.23,.11,sign<0?"#e4546a":"#6dbcf5",.63);
+        g.box(x,y-.19,z,.35,.07,.11,white,.72);
+      } else g.diamond(x,y,z,.27,time*3,"#fff383",.90);
+    } else if(kind==="L" || kind==="R" || kind==="F"){
+      plate(color);
+      for(let i=-1;i<=1;i++) arrow(kind==="L"?-1:kind==="R"?1:(i===0?1:-1),i*.62);
+    } else if(kind==="D"){
+      plate(color);
+      for(const dx of [-.82,0,.82]) {
+        const height= .095+Math.sin(time*8+dx*2)*.027;
+        g.box(x+dx,height,z,.34,.025,1.03,"#ffc0bc",.57);
+      }
+    } else if(kind==="I"){
+      plate("#85ddf0");
+      for(const dx of [-.81,0,.81]) g.diamond(x+dx,.28,z+dx*.67,.13,time*.6,white,.78);
+    } else if(kind==="S"){
+      plate("#baa2dd");
+      for(const dx of [-.74,0,.74]) for(const dz of [-.67,.67]) {
+        g.orb(x+dx,.073,z+dz,.32,.09,.24,color,.30);
+      }
+    }
+  }
+
+  function tile(g, stage, kind, x, z, lane, row, time, editor, collected, phase, broken) {
     const half = laneWidth / 2, depth = tileLength / 2;
     const [plate, inset, chassis, alternate] = stage.deck;
-    if (kind === "-") {
+    if (kind === "-" || broken) {
       if (editor) outline(g,x,-.02,z,half-.06,depth-.07,.014,"#a87aba");
       return;
     }
@@ -75,6 +139,7 @@ const courseScene = (() => {
       const orbit = time*1.95+lane;
       g.diamond(x+Math.cos(orbit)*.51,1.06+Math.sin(orbit*1.8)*.17,z+Math.sin(orbit)*.50,.064,orbit,"#fff4b4",.8);
     }
+    gimmickTile(g,kind,x,z,row,lane,time,phase);
   }
 
   function arch(g, z, end) {
@@ -115,7 +180,7 @@ const courseScene = (() => {
   }
 
   function draw(g, view, stage, rows, time, options) {
-    const { start, end, editor, ball, collected, selection, hover, effects, previewBall } = options;
+    const { start, end, editor, ball, collected, selection, hover, effects, previewBall, phase=time*3, state:run } = options;
     g.begin(view, stage);
     if (!editor) environment(g,stage,start,end,time);
     for (let row = start; row <= end; row++) {
@@ -123,7 +188,9 @@ const courseScene = (() => {
       if (!segment) continue;
       const z = (row+.5)*tileLength;
       for (let lane = 0; lane < lanes; lane++) {
-        tile(g,stage,segment[lane],laneX(lane),z,lane,row,time,editor,collected?.has(row*lanes+lane));
+        const key=row*lanes+lane;
+        const broken=run?.crumbles?.has(key) && run.elapsed>=run.crumbles.get(key);
+        tile(g,stage,segment[lane],laneX(lane),z,lane,row,time,editor,collected?.has(key),phase,broken);
       }
       if (segment === "=====" && rows[row-1] !== segment) arch(g,z,true);
       if (segment === "CCCCC" && rows[row-1] !== segment) arch(g,z,false);
@@ -151,6 +218,14 @@ const courseScene = (() => {
         pulseRing(g,x,.048,z,extent,extent*.88,.66,stage.deck[2]);
       }
       g.ball(x,y+radius*squash,z,radius,roll,squash,lean,stage.color);
+      if(run?.shield || run?.magnet>0) {
+        const shade=run.shield?"#57d9bc":"#ffab78";
+        pulseRing(g,x,y+radius*.8,z,radius*1.31,radius*.76,.14,shade);
+        for(let i=0;i<4;i++) {
+          const a=time*3+i*Math.PI/2;
+          g.diamond(x+Math.cos(a)*radius*1.31,y+radius*(1+.32*Math.sin(a)),z+Math.sin(a)*radius,.089,a,shade,.8);
+        }
+      }
     }
     for (const effect of effects ?? []) {
       const fraction = effect.life/effect.duration;

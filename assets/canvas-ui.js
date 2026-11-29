@@ -15,6 +15,8 @@ const canvasUI = (() => {
   const displayJP = '"Mochiy Pop One", "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
   const english = '"Fredoka", "Arial Rounded MT Bold", "Segoe UI", sans-serif';
   const dataFont = '"Rubik", "Segoe UI", sans-serif';
+  const coverCache=new Map();
+  const ratings=[["#219858","#7fdd9b"],["#087da3","#77dce8"],["#b748aa","#f2a4de"]];
   const tileColors = ["#9be6f3","#dfcdf5","#ffca77","#ff94bf","#8cebd2","#ffdf76","#bba1fd"];
   let width, height, density, lastPaint = 0, revision = 0, lastMode, lastHost;
   let hits = [], hover = null, pressed = null, picker = null;
@@ -120,7 +122,7 @@ const canvasUI = (() => {
   function choice(node,x,y,w,h) {
     const caption = node.selectedOptions[0]?.textContent ?? "";
     const id = node.id;
-    button(id,caption,x,y,w,h,() => openPicker(node),{ size: 12 });
+    button(id,caption,x,y,w,h,() => openPicker(node),{ size: 12,enabled:!node.disabled });
     icon("chevron",x+w-13,y+h/2,ink,12);
   }
   function field(node,x,y,w,h) {
@@ -329,12 +331,32 @@ const canvasUI = (() => {
     hexButton("online-mode","オンラインプレイ",x,y+h+(mini?14:19),w,h,()=>coming("オンラインプレイ"),true,"Coming Soon...");
   }
 
+  function coverImage(url) {
+    if(!url) return null;
+    if(!coverCache.has(url)){
+      const image=new Image();
+      if(/^https?:/.test(url)) image.crossOrigin="anonymous";
+      image.onload=()=>{dirty=true;};
+      image.src=url;
+      coverCache.set(url,image);
+    }
+    const image=coverCache.get(url);
+    return image.complete && image.naturalWidth ? image : null;
+  }
+
   function jacket(x,y,r,stage,i) {
     const turn=reducedMotion.matches?0:time*.52;
     oval(x,y+6,r+5,r+5,"#1382b747");
     oval(x,y,r+4,r+4,"#fff");
     ctx.save();
     ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.clip();
+    const image=coverImage(stage.jacket);
+    if(image) {
+      const bounds=Math.min(image.naturalWidth,image.naturalHeight);
+      ctx.drawImage(image,(image.naturalWidth-bounds)/2,(image.naturalHeight-bounds)/2,bounds,bounds,x-r,y-r,r*2,r*2);
+      ctx.restore();
+      return;
+    }
     const fg=ctx.createLinearGradient(x-r,y-r,x+r,y+r);
     fg.addColorStop(0,stage.deck[3]); fg.addColorStop(.47,stage.sky[0]); fg.addColorStop(1,stage.color);
     ctx.fillStyle=fg;ctx.fillRect(x-r,y-r,r*2,r*2);
@@ -381,63 +403,69 @@ const canvasUI = (() => {
     const short=height<575;
     backTop("modes");
     const listW=mini?width-gap*2:Math.min(width*.43,595);
-    const stage=activeStage(), i=state.selected, count=stages.length;
+    const stage=activeStage(), i=state.selected, rating=stage.rating;
     const center=mini?width/2:width*.735;
     const r=mini?Math.min(width*.21,height*.106,83):Math.min(width*.14,height*.187,164);
     const artY=mini?top+49+r:Math.max(69+r,height*.33);
     const nameY=artY+r+(mini?19:29);
-    const badgeY=nameY+(mini?19:27);
-    const badgeR=mini?Math.min(21,height*.032):Math.min(32,height*.062);
-    const listY=mini?badgeY+badgeR*2+12:Math.max(94,height*.191);
+    const badgeY=nameY+(mini?21:34);
+    const badgeR=mini?Math.min(19,height*.032):Math.min(31,height*.062);
+    const listY=mini?badgeY+badgeR*2+15:Math.max(93,height*.173);
     const bottomH=mini?42:47, footerY=height-gap-bottomH;
     const selectY=mini?footerY-40:footerY-54;
-    const rowH=mini?Math.min(49,Math.max(30,(selectY-listY-7-(count-1)*5)/count)):Math.min(102,Math.max(45,(height-listY-66)/count-11));
-    const rowGap=mini?5:11;
+    const maxVisible=short?3:4;
+    const first=Math.floor(i/maxVisible)*maxVisible;
+    const visible=stages.slice(first,first+maxVisible);
+    const rowGap=mini?5:10;
+    const rowsEnd=mini ? selectY-34 : height-97;
+    const rowH=Math.min(mini?47:92,Math.max(28,(rowsEnd-listY-(visible.length-1)*rowGap)/visible.length));
     jacket(center,artY,r,stage,i);
-    if (!mini) text("コース選択",gap,listY-19,short?17:23,"#165f86",displayJP,400);
-    text(stage.name,center,nameY,mini?17:Math.min(28,width*.025),"#14597e",displayJP,400,"center",mini?width-29:width*.43);
-    const difficulty=[["Sweet","4","#27a664","#6bd799"],["Sour","10","#078db2","#66dbe7"],["Spicy","16","#b844ab","#ec8cda"]];
-    const sep=badgeR*(mini?3.28:3.6);
-    for(const [j,[label,level,tone,light]] of difficulty.entries()) {
-      const bx=center+(j-1)*sep, by=badgeY+badgeR;
-      const active=i===j, hot=hover==="level-"+j;
-      const g=ctx.createLinearGradient(0,by-badgeR,0,by+badgeR);
-      g.addColorStop(0,light);g.addColorStop(1,tone);
-      oval(bx,by+3,badgeR+2,badgeR+2,"#205c7b35");
-      oval(bx,by,badgeR+(active||hot?3:1.5),badgeR+(active||hot?3:1.5),"#fff");
-      oval(bx,by,badgeR,badgeR,g);
-      text(level,bx,by-(mini?1:2),mini?18:26,"#fff",english,700,"center");
-      text(label,bx,by+badgeR+9,mini?9:12,tone,english,700,"center");
-      action("level-"+j,bx-badgeR-4,by-badgeR-3,(badgeR+4)*2,badgeR*2+15,()=>ui.cards.children[j].click());
-    }
-    for (const [j,item] of stages.entries()) {
-      const yy=listY+(mini?9:0)+j*(rowH+rowGap);
-      const active=i===j, hot=hover==="stage-"+j;
-      const swatch=stageSwatches[j] ?? stageSwatches[3];
+    if (!mini) text("選曲",gap,listY-19,short?17:23,"#165f86",displayJP,400);
+    text(stage.songTitle,center,nameY,mini?17:Math.min(28,width*.025),"#14597e",displayJP,400,"center",mini?width-29:width*.43);
+    const [tone,light]=ratings[rating.category];
+    const by=badgeY+badgeR;
+    const badgeX=center-(mini?52:81);
+    const grade=ctx.createLinearGradient(0,by-badgeR,0,by+badgeR);
+    grade.addColorStop(0,light);grade.addColorStop(1,tone);
+    oval(badgeX,by+3,badgeR+2,badgeR+2,"#205c7b35");
+    oval(badgeX,by,badgeR+2,badgeR+2,"#fff");
+    oval(badgeX,by,badgeR,badgeR,grade);
+    text(rating.level,badgeX,by,mini?18:26,"#fff",english,700,"center");
+    text(rating.label,badgeX+badgeR+9,by-(mini?4:7),mini?15:24,tone,english,700);
+    text("予測レベル",badgeX+badgeR+9,by+(mini?9:13),mini?8:11,"#206684",jp,800);
+    for (const [j,item] of visible.entries()) {
+      const index=first+j;
+      const yy=listY+j*(rowH+rowGap);
+      const active=i===index, hot=hover==="stage-"+index;
+      const swatch=stageSwatches[index % stageSwatches.length];
       capsule(gap,yy,listW,rowH,active||hot?swatch:"#e3f9ffed",active?"#a7e8fa":"#a3def4e8","#fff",active?5:3);
-      const rr=Math.min(rowH*.31,25), cx=gap+rr+8, cy=yy+rowH/2;
+      const rr=Math.min(rowH*.30,25), cx=gap+rr+8, cy=yy+rowH/2;
       oval(cx,cy,rr,rr,active?"#fbffff":"#def7fb");
-      text(difficulty[j]?.[1]??"＋",cx,cy,mini?14:21,"#16789f",english,700,"center");
-      text(item.name,cx+rr+9,cy-(mini?0:8),mini?13:Math.min(18,width*.021),"#125477",jp,900,"left",listW-rr*2-64);
-      if(!mini) {
-        text(item.theme,cx+rr+9,cy+12,12,"#196b91",english,700,"left",listW-rr*2-76);
-        text(ui.cards.children[j].querySelector(".stage-best").textContent,gap+listW-16,cy,11,"#196b91",dataFont,700,"right");
-      } else if (active) star(gap+listW-15,cy,6,"#fff",.15);
-      action("stage-"+j,gap,yy,listW,rowH,()=>ui.cards.children[j].click());
+      text(item.rating.level,cx,cy,mini?14:21,"#16789f",english,700,"center");
+      const details=rowH>47;
+      text(item.songTitle,cx+rr+9,cy-(details?8:0),mini?12:Math.min(18,width*.021),"#125477",jp,900,"left",listW-rr*2-94);
+      const info=item.songTitle===item.name ? item.rating.label : item.name;
+      if(details) text(info,cx+rr+9,cy+12,11,"#196b91",jp,800,"left",listW-rr*2-94);
+      text(item.rating.label,gap+listW-13,cy,mini?10:13,ratings[item.rating.category][0],english,700,"right");
+      action("stage-"+index,gap,yy,listW,rowH,()=>ui.cards.children[index].click());
+    }
+    if(stages.length>maxVisible) {
+      const paginationY=listY+visible.length*(rowH+rowGap)+1;
+      const chapter=Math.floor(first/maxVisible)+1;
+      const total=Math.ceil(stages.length/maxVisible);
+      capsuleButton("courses-prev","‹",gap,paginationY,37,27,()=>selectStage(Math.max(0,first-maxVisible)),{enabled:chapter>1,size:17});
+      capsuleButton("courses-next","›",gap+43,paginationY,37,27,()=>selectStage(Math.min(stages.length-1,first+maxVisible)),{enabled:chapter<total,size:17});
+      text(`${chapter} / ${total}`,gap+91,paginationY+13,11,"#176488",dataFont,700);
     }
     const playW=mini?Math.min(width-28,277):Math.min(width*.33,323);
     const playY=mini?footerY:Math.max(badgeY+badgeR*2+17,footerY-1);
     const playX=center-playW/2;
     capsuleButton("start-button","プレイ！",playX,Math.min(playY,height-bottomH-8),playW,bottomH,click("start-button"),
       {top:"#68d2fa",bottom:"#1b91c9",color:"#fff",glyph:"play",size:mini?17:21,enabled:!ui.start.disabled});
-    const bw=mini?Math.min(width*.46,172):207, bx=mini?gap+31:center-bw/2-59;
+    const subX=center-(mini?91:118);
     const musicY=mini?selectY:Math.min(selectY,playY-48);
-    text("BGM",bx-8,musicY+16,11,"#126387",dataFont,700,"right");
-    const caption=trackSelect.selectedOptions[0]?.textContent??"";
-    capsuleButton("play-track",caption,bx,musicY,bw,32,()=>openPicker(trackSelect),{size:11});
-    const sx=bx+bw+7;
-    capsuleButton("catalog-settings",mini?"曲一覧":"曲一覧の設定",sx,musicY,mini?65:92,32,()=>{dialog="music";},{size:10});
-    if(!mini || width>355) text(byId("menu-bpm").textContent,sx+(mini?72:98),musicY+16,10,"#166489",dataFont,700);
+    text(`${stage.bpm} BPM`,subX,musicY+16,12,"#126387",dataFont,700);
+    capsuleButton("catalog-settings","曲一覧の設定",subX+(mini?78:115),musicY,mini?104:120,32,()=>{dialog="music";},{size:11});
   }
 
   function menu() {
@@ -515,7 +543,7 @@ const canvasUI = (() => {
     shade();
     const won = state.mode === "clear";
     const w = Math.min(width-26,472);
-    const h = 236;
+    const h = won ? 284 : 236;
     const x = (width-w)/2, y = (height-h)/2;
     if (won && !reducedMotion.matches) {
       for (let i=0;i<34;i++) {
@@ -536,12 +564,24 @@ const canvasUI = (() => {
     bite(width/2-ribbonW/2,y-18,ribbonW,42,won ? yellow : "#e9d4ff",violet,16,4);
     text(byId("dialog-tag").textContent,width/2,y+3,22,violet,english,700,"center",ribbonW-15);
     text(byId("dialog-title").textContent,width/2,y+67,Math.min(w*.070,29),ink,displayJP,400,"center",w-27);
-    text(byId("dialog-text").textContent,width/2,y+111,13,violet,jp,800,"center",w-25);
-    button("continue-button",ui.continue.textContent,x+21,y+135,w-42,45,click("continue-button"),
+    if(won && state.result){
+      const stats=state.result;
+      const formatted=formatClock(stats.elapsed);
+      const cards=[["クリアタイム",formatted],["スコア",stats.score.toLocaleString("ja-JP")],["獲得クリスタル",`${stats.crystals} / ${stats.total}`]];
+      const bw=(w-53)/3;
+      for(const [i,[label,value]] of cards.entries()){
+        const bx=x+20+i*(bw+6);
+        shape(bx,y+98,bw,70,14,"#eef8ff","#c9e1f1");
+        text(label,bx+bw/2,y+115,Math.min(12,bw*.15),violet,jp,900,"center",bw-8);
+        text(value,bx+bw/2,y+143,Math.min(25,bw*.28),ink,dataFont,700,"center",bw-8);
+      }
+    } else text(byId("dialog-text").textContent,width/2,y+111,13,violet,jp,800,"center",w-25);
+    const buttonY=y+(won?183:135);
+    button("continue-button",ui.continue.textContent,x+21,buttonY,w-42,45,click("continue-button"),
       {tone:yellow,glyph:"play",size:14});
     const secondaryW = ui.restart.hidden ? w-42 : (w-50)/2;
-    if (!ui.restart.hidden) button("restart-button",ui.restart.textContent,x+21,y+188,secondaryW,33,click("restart-button"),{size:11});
-    button("menu-button",ui.return.textContent,x+w-21-secondaryW,y+188,secondaryW,33,click("menu-button"),{size:11});
+    if (!ui.restart.hidden) button("restart-button",ui.restart.textContent,x+21,buttonY+53,secondaryW,33,click("restart-button"),{size:11});
+    button("menu-button",ui.return.textContent,x+w-21-secondaryW,buttonY+53,secondaryW,33,click("menu-button"),{size:11});
     ctx.restore();
   }
 
@@ -553,7 +593,7 @@ const canvasUI = (() => {
     const canvasTop = mini ? 14 : 19;
     const paneW = mini ? width-2*gap : 276;
     const compactPalette = mini && width < 345;
-    const paneH = mini ? (editorPanel==="tiles" ? (compactPalette ? 222 : 183) : 245) : (editorPanel==="tiles" ? 409 : 316);
+    const paneH = mini ? (editorPanel==="tiles" ? (compactPalette ? 253 : 213) : 291) : (editorPanel==="tiles" ? 441 : 350);
     const x = width-gap-paneW;
     const y = mini ? height-gap-paneH : 87;
     const left = x+11;
@@ -584,6 +624,7 @@ const canvasUI = (() => {
     if (captionY>camY+32) {
       bite(gap,captionY,captionW,29,"#f9e7ff",ink,11,3);
       text(selected,gap+11,captionY+15,11,ink,jp,900,"left",captionW-21);
+      action("row-position",gap,captionY,captionW,29,()=>{studio.jumpRow.value=selectedRow+1;dialog="position";});
     }
     bite(x,y,paneW,paneH,"#fffaf3f7",violet,20,5);
     action("editor-panel",x,y,paneW,paneH,()=>{});
@@ -597,14 +638,16 @@ const canvasUI = (() => {
       const cellW = (inner-(columns-1)*5)/columns;
       const cellH = mini ? 33 : 36;
       const step = mini ? 39 : 43;
-      for (const [i,item] of tileKinds.entries()) {
+      const paletteCount=Math.ceil(tileKinds.length/paletteSize);
+      const pageStart=palettePage*paletteSize;
+      for (const [i,item] of tileKinds.slice(pageStart,pageStart+paletteSize).entries()) {
         const itemX = left+(i%columns)*(cellW+5);
         const itemY = y+51+Math.floor(i/columns)*step;
         const active = paint===item.key;
-        const tileLabel = (mini ? ["足場","穴","低ブロック","高ブロック","ジャンプ台","クリスタル","チェック"][i]
+        const tileLabel = (mini ? (item.key==="C" ? "チェック" : item.name)
           : `${i+1}   ${item.icon}   ${item.name}`);
         button("paint-"+i,tileLabel,itemX,itemY,cellW,cellH,
-          () => palette.children[i].click(),{tone:active ? tileColors[i] : cream,edge:active ? violet : ink,size:mini ? 10 : 12,selected:active});
+          () => palette.children[pageStart+i].click(),{tone:active ? item.color ?? tileColors[i] : cream,edge:active ? violet : ink,size:mini ? 10 : 12,selected:active});
       }
       const ry = y+(mini ? (compactPalette ? 172 : 133) : 355);
       const items = [["insert-row","＋ 行"],["remove-row","− 行"],["append-rows","末尾＋4"],["undo-edit","戻す"]];
@@ -612,6 +655,11 @@ const canvasUI = (() => {
       for (const [i,[id,label]] of items.entries()) {
         button(id,label,left+i*(rw+5),ry,rw,32,click(id),{size:11,enabled:!byId(id).disabled});
       }
+      const py=ry+41;
+      button("palette-prev","‹",left,py,36,24,()=>movePalette(-1),{enabled:palettePage>0,size:17});
+      button("palette-next","›",left+42,py,36,24,()=>movePalette(1),{enabled:palettePage<paletteCount-1,size:17});
+      text(`${palettePage+1} / ${paletteCount} · ${editorRating.label} Lv.${editorRating.level}`,left+85,py+11,10,violet,dataFont,700,
+        "left",inner-86);
     } else {
       const fieldY = y+54;
       text("コース名",left,fieldY+8,11,violet);
@@ -622,12 +670,17 @@ const canvasUI = (() => {
       text("BPM",left+half+8,yy+16,11,violet,dataFont,700);
       field(studio.bpm,left+half+41,yy,Math.max(37,half-33),32);
       text("BGM",left,yy+54,11,violet,dataFont,700);
-      choice(studio.track,left+36,yy+39,inner-36,32);
+      if(boundChart?.audio) text(boundChart.title,left+40,yy+54,12,ink,jp,900,"left",inner-46);
+      else choice(studio.track,left+36,yy+39,inner-36,32);
       const toolsY=yy+84;
       button("test-course","テストプレイ",left,toolsY,half,35,click("test-course"),
         {tone:yellow,size:11,enabled:!testButton.disabled});
       button("save-course",".orbit 保存",left+half+8,toolsY,half,35,click("save-course"),{size:11});
-      button("course-import","コースを読み込む",left,toolsY+43,inner,31,() => { dialog="import"; },{size:11});
+      button("course-import","譜面を読み込む",left,toolsY+43,half,31,() => { dialog="import"; },{size:11});
+      button("chart-tools","曲・ジャケット",left+half+8,toolsY+43,half,31,() => { dialog="chart"; },{size:11});
+      button("auto-chart","曲から譜面を自動生成",left,toolsY+81,inner,31,()=>{
+        dialog="chart"; studio.audioFile.click();
+      },{tone:"#c8f3ed",size:11,enabled:!generating});
     }
     if (!mini || editorPanel==="tiles") {
       const w = mini ? paneW*.42 : 176;
@@ -640,20 +693,47 @@ const canvasUI = (() => {
     if (studio.status.textContent && !dialog && !mini && y+paneH+65<height) {
       text(studio.status.textContent,x+5,y+paneH+62,11,ink,jp,800,"left",paneW-9);
     }
+    if(!mini && editorPanel==="tiles" && kindsByKey[paint].hint && y+paneH+82<height) {
+      text(kindsByKey[paint].hint,x+5,y+paneH+77,11,ink,jp,800,"left",paneW-9);
+    }
   }
 
   function settingsDialog() {
     shade();
     const w=Math.min(width-24,448);
     const x=(width-w)/2;
-    const h=dialog==="soon" ? 199 : dialog==="nav" ? 220 : dialog==="help" || dialog==="import" ? 263 : 226;
+    const h=dialog==="chart" ? Math.min(height-18,363) : dialog==="position" ? 173 : dialog==="soon" ? 199 :
+      dialog==="nav" ? 220 : dialog==="help" || dialog==="import" ? 263 : 226;
     const y=Math.max(14,(height-h)/2);
     const gap=17, inner=w-gap*2;
     bite(x,y,w,h,"#fff9ee",violet,23,6);
-    const heading={ music:"曲一覧の設定", import:"コースを読み込む", help:"エディターの操作", nav:"MENU", soon:pendingFeature };
+    const heading={ chart:"曲・ジャケット", position:"行へ移動", music:"曲一覧の設定", import:"コースを読み込む",
+      help:"エディターの操作", nav:"MENU", soon:pendingFeature };
     text(heading[dialog],x+gap,y+29,Math.min(19,w*.052),ink,displayJP,400);
     button("close-dialog","×",x+w-49,y+11,34,34,() => { dialog=""; },{size:20});
-    if (dialog==="soon") {
+    if(dialog==="position") {
+      text(`行番号（1〜${rows.length}）`,x+gap,y+60,12,violet);
+      field(studio.jumpRow,x+gap,y+78,inner,32);
+      button("go-to-row","移動",x+gap,y+122,inner,33,()=>{
+        selectByKeyboard(Math.trunc(Number(studio.jumpRow.value)||1)-1,selectedLane);
+        dialog="";
+        editorView.focus({preventScroll:true});
+      },{tone:yellow,size:12});
+    } else if(dialog==="chart") {
+      const bw=(inner-7)/2;
+      button("chart-audio","曲をアップロード",x+gap,y+53,bw,37,()=>studio.audioFile.click(),{tone:"#c8f3ed",size:12,enabled:!generating});
+      button("chart-jacket","ジャケット画像",x+gap+bw+7,y+53,bw,37,()=>studio.jacketFile.click(),{size:12,enabled:!generating});
+      text("曲名",x+gap,y+113,11,violet);
+      field(studio.chartTitle,x+gap+39,y+97,inner-39,33);
+      text("拍のオフセット (ms)",x+gap,y+154,11,violet);
+      field(studio.chartOffset,x+gap+132,y+137,inner-132,33);
+      text(`${editorRating.label} Lv.${editorRating.level} · ${studio.bpm.value} BPM · ${rows.length}行`,x+gap,y+191,12,violet,dataFont,700,"left",inner);
+      button("detach-audio","音源を外す",x+gap,y+211,bw,34,detachAudio,{enabled:Boolean(boundChart?.audio),size:11});
+      button("add-chart","選曲に追加",x+gap+bw+7,y+211,bw,34,addDraftChart,{tone:yellow,size:11});
+      const status=studio.status.textContent || "MP3・WAVなど（2秒〜6分、24 MBまで）";
+      text(status,x+gap,y+272,11,studio.status.dataset.kind==="error"?"#a93860":violet,jp,800,"left",inner);
+      if(h>320) text(".orbit 保存に曲と画像を同梱できます。",x+gap,y+302,11,ink,jp,800,"left",inner);
+    } else if (dialog==="soon") {
       star(width/2-104,y+94,11,"#ffc961",.13);
       star(width/2+104,y+102,8,"#f292cf",.23);
       text("Coming Soon...",width/2,y+94,35,violet,english,700,"center",w-35);
