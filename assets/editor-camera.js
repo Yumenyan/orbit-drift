@@ -9,6 +9,7 @@ let editorTime = 0;
 let editorHover = null;
 let editorPointer = null;
 let orbitMode = false;
+let previewKey, previewRows;
 
 function resetEditorCamera(row = 0) {
   Object.assign(editorCamera, { yaw: -.36, pitch: .84, distance: 23, row: row + 1 });
@@ -38,10 +39,13 @@ function renderEditor(dt) {
   if (!renderer || !editorView.clientWidth) return;
   editorTime += reducedMotion.matches ? 0 : dt;
   cameraRow = reducedMotion.matches ? editorCamera.row : mix(cameraRow,editorCamera.row,1-Math.exp(-14*dt));
-  const courseRows = customStartRows.concat(rows,finishRows);
+  if(previewKey!==ratingKey) {
+    previewKey=ratingKey;
+    previewRows=customStartRows.concat(rows,finishRows);
+  }
   const selection = { row: selectedRow+rowOffset, lane: selectedLane };
   const hover = editorHover && { row: editorHover.row+rowOffset, lane: editorHover.lane };
-  courseScene.draw(renderer, editorViewpoint(), themes[studio.theme.value], courseRows, editorTime, {
+  courseScene.draw(renderer, editorViewpoint(), themes[studio.theme.value], previewRows, editorTime, {
     ...editorRange(), editor: true, selection, hover, previewBall: true,
   });
   canvasUI.draw(renderer,editorView);

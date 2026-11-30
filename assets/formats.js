@@ -2,7 +2,7 @@
 
 const orbitFormat = (() => {
   const fileType = "orbit-drift-course";
-  const themes = Object.freeze({ day: "昼", sunset: "夕方", night: "夜" });
+  const themes = Object.freeze({ day: "ソーダ空", sunset: "ピーチ夕焼け", night: "星空パレード", garden:"風の庭園", glacier:"氷河の谷", lava:"火山島", deep:"海底の遺跡" });
   const limits = Object.freeze({ minBpm: 60, maxBpm: 240, maxRows: 3000 });
   const trackId = /^[a-z0-9][a-z0-9_-]{0,49}$/i;
 
@@ -41,18 +41,24 @@ const orbitFormat = (() => {
   }
 
   function course(data, base = location.href) {
-    if (!data || data.format !== fileType || data.version !== 1) {
+    if (!data || data.format !== fileType || ![1,2].includes(data.version)) {
       throw new Error("ORBITのコースファイル（.orbit）を選んでください。");
     }
     const name = typeof data.name === "string" ? data.name.trim() : "";
     if (name.length < 1 || name.length > 40) throw new Error("コース名は1〜40文字で入力してください。");
-    if (!Object.hasOwn(themes, data.theme)) throw new Error("空は昼・夕方・夜から選んでください。");
-    if (!Array.isArray(data.rows) || data.rows.length < 4 || data.rows.length > limits.maxRows ||
-        !data.rows.every((row) => typeof row === "string" && row.length === 5 &&
-          [...row].every((tile) => ".*+CxH-".includes(tile) || Object.hasOwn(orbitChart.kinds,tile)))) {
-      throw new Error(`コースは5レーン、4〜${limits.maxRows}行で作ってください。`);
-    }
-    const clean = { format: fileType, version: 1, name, theme: data.theme, bpm: bpm(data.bpm), rows: [...data.rows] };
+    const validateVariant=(variant)=>{
+      const {rows,theme}=variant ?? {};
+      if(!Object.hasOwn(themes,theme)) throw new Error("背景の設定を確認してください。");
+      if(!Array.isArray(rows) || rows.length<4 || rows.length>limits.maxRows ||
+          !rows.every(row=>typeof row==="string" && row.length===5 &&
+            [...row].every(tile=>".*+CxH-".includes(tile) || Object.hasOwn(orbitChart.kinds,tile)))) {
+        throw new Error(`コースは5レーン、4〜${limits.maxRows}行で作ってください。`);
+      }
+      return {theme,rows:[...rows]};
+    };
+    const charts=data.charts ? Object.fromEntries(orbitChart.difficulties.map(key=>[key,validateVariant(data.charts[key])])) :
+      orbitChart.variants(validateVariant(data).rows,data.theme);
+    const clean = {format:fileType,version:2,name,bpm:bpm(data.bpm),...charts.sour,charts};
     if (data.music != null) {
       if (typeof data.music.catalog !== "string" || !data.music.catalog.trim()) throw new Error("曲一覧CSVのURLを指定してください。");
       clean.music = { catalog: resource(data.music.catalog, base), track: requireId(data.music.track) };

@@ -9,6 +9,7 @@ const spatial = (() => {
   };
   const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   const colors = new Map();
+  const worldIds = {garden:1,glacier:2,lava:3,deep:4};
   function color(hex) {
     if (!colors.has(hex)) colors.set(hex, rgb(hex));
     return colors.get(hex);
@@ -51,7 +52,7 @@ const spatial = (() => {
     precision highp float;
     varying vec2 uv;
     uniform vec3 sky, haze, accent, forward;
-    uniform float aspect, time, workshop;
+    uniform float aspect, time, workshop, world;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
     float softCircle(vec2 p, vec2 center, vec2 stretch, float radius) {
       return 1. - smoothstep(radius-.009,radius+.009,length((p-center)*stretch));
@@ -65,12 +66,37 @@ const spatial = (() => {
     void main() {
       vec2 p = vec2(uv.x * aspect, uv.y);
       vec3 col = mix(haze, sky, smoothstep(-.75,.92, p.y)*.88);
+      if(world>.5) {
+        float shift=forward.x*.32+time*.021;
+        if(world>3.5) {
+          float surface=p.y+.16*sin(4.*p.x+shift);
+          vec3 depth=mix(vec3(.026,.23,.39),sky,smoothstep(-.9,.9,surface));
+          float caustic=sin((p.x+p.y*.48)*17.+shift*4.)*sin((p.x-p.y*.68)*12.-shift*5.);
+          col=mix(depth,haze,.30*smoothstep(.55,1.,caustic)*smoothstep(-.85,1.,p.y));
+        } else {
+          vec3 farColor=world<1.5 ? vec3(.50,.72,.46) : world<2.5 ? vec3(.48,.68,.89) : vec3(.57,.35,.42);
+          vec3 nearColor=world<1.5 ? vec3(.30,.59,.40) : world<2.5 ? vec3(.65,.83,.96) : vec3(.36,.23,.32);
+          float detail=world<1.5 ? .11 : .23;
+          float ridge=.04+detail*sin(p.x*4.+shift)+.09*sin(p.x*8.+shift*1.9);
+          float base=-.48+detail*sin(p.x*3.3-shift)+.11*sin(p.x*7.+shift);
+          col=mix(col,farColor,(1.-smoothstep(-.012,.012,p.y-ridge))*.73);
+          col=mix(col,nearColor,(1.-smoothstep(-.013,.013,p.y-base))*.8);
+          if(world>2.5) col=mix(col,vec3(1.,.49,.21),.31*exp(-abs(p.y+.25)*3.8));
+        }
+        vec2 grid=p*6.5+vec2(shift,-time*.44);
+        float mote=hash(floor(grid));
+        float dist=length(fract(grid)-vec2(.5));
+        col=mix(col,world>2.5 && world<3.5 ? vec3(1.,.69,.29) : vec3(.96,1.,1.),
+          step(.65,mote)*(1.-smoothstep(.027,.115,dist))*.65);
+        gl_FragColor=vec4(col,1.);
+        return;
+      }
       vec2 sun = p-vec2(.54*aspect,.48);
       float sunLength = length(sun);
       col = mix(col, vec3(1.,.93,.67), .34 * exp(-sunLength*2.4) + .86 * (1.-smoothstep(.165,.177,sunLength)));
       float ray = cos(12.*atan(sun.y,sun.x)+time*.055);
       col = mix(col,vec3(1.,.98,.85),.12*smoothstep(.64,.92,ray)*exp(-sunLength*1.45));
-      for (int i=0;i<5;i++) {
+      for (int i=0;i<3;i++) {
         float f = float(i);
         float side = mod(f,2.)*2.-1.;
         vec2 center = vec2(side*(.25+mod(f,3.)*.21)*aspect - forward.x*.33 + sin(time*.13+f)*.037,
@@ -192,7 +218,7 @@ const spatial = (() => {
     const sky = program(gl, skyVertex, skyFragment);
     const mesh = program(gl, meshVertex, meshFragment);
     const locate = (object, names) => Object.fromEntries(names.map((name) => [name, gl.getUniformLocation(object, name)]));
-    const s = locate(sky, ["sky", "haze", "accent", "forward", "aspect", "time", "workshop"]);
+    const s = locate(sky, ["sky", "haze", "accent", "forward", "aspect", "time", "workshop", "world"]);
     const m = locate(mesh, ["eye", "right", "up", "forward", "scale", "shift", "haze", "accent"]);
     const skyPoint = gl.getAttribLocation(sky, "point");
     const attributes = ["point", "normal", "color", "emission"].map((name) => gl.getAttribLocation(mesh, name));
@@ -201,15 +227,29 @@ const spatial = (() => {
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
     const buffer = gl.createBuffer();
     let data = new Float32Array(260000), used = 0;
-    let gradient, accent, haze;
+    let gradient, accent, haze, world;
+    let allocated=0;
     let view;
 
-    function vertex(x, y, z, nx, ny, nz, c, e) {
-      if (used + 10 > data.length) {
-        const grown = new Float32Array(data.length * 2);
+    function reserve(size) {
+      if(size>data.length) {
+        const grown = new Float32Array(Math.max(size,data.length*2));
         grown.set(data);
         data = grown;
       }
+    }
+    function capture(write) {
+      const offset=used;
+      write();
+      return data.slice(offset,used);
+    }
+    function replay(vertices) {
+      reserve(used+vertices.length);
+      data.set(vertices,used);
+      used+=vertices.length;
+    }
+    function vertex(x, y, z, nx, ny, nz, c, e) {
+      reserve(used+10);
       data[used++] = x; data[used++] = y; data[used++] = z;
       data[used++] = nx; data[used++] = ny; data[used++] = nz;
       data[used++] = c[0]; data[used++] = c[1]; data[used++] = c[2]; data[used++] = e;
@@ -265,12 +305,14 @@ const spatial = (() => {
       gradient = color(palette.sky[0]);
       haze = color(palette.sky[1]);
       accent = color(palette.color);
+      world = worldIds[palette.world] ?? 0;
       used = 0;
     }
 
     function draw(time, workshop) {
       if (gl.isContextLost() || !canvas.clientWidth || !canvas.clientHeight) return;
-      const density = Math.min(devicePixelRatio || 1, 1.65, 1920 / canvas.clientWidth);
+      const cssPixels=canvas.clientWidth*canvas.clientHeight;
+      const density=Math.min(devicePixelRatio || 1,1.20,Math.sqrt(1320000/cssPixels));
       const w = Math.round(canvas.clientWidth * density), h = Math.round(canvas.clientHeight * density);
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
       gl.viewport(0, 0, w, h);
@@ -286,6 +328,7 @@ const spatial = (() => {
       gl.uniform1f(s.aspect,w/h);
       gl.uniform1f(s.time,time);
       gl.uniform1f(s.workshop,Number(workshop));
+      gl.uniform1f(s.world,world);
       gl.drawArrays(gl.TRIANGLES,0,3);
       gl.disableVertexAttribArray(skyPoint);
 
@@ -293,7 +336,11 @@ const spatial = (() => {
       gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.useProgram(mesh);
       gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
-      gl.bufferData(gl.ARRAY_BUFFER,data.subarray(0,used),gl.DYNAMIC_DRAW);
+      if(allocated<used) {
+        allocated=data.length;
+        gl.bufferData(gl.ARRAY_BUFFER,allocated*Float32Array.BYTES_PER_ELEMENT,gl.DYNAMIC_DRAW);
+      }
+      gl.bufferSubData(gl.ARRAY_BUFFER,0,data.subarray(0,used));
       attributes.forEach((attribute,i) => {
         gl.enableVertexAttribArray(attribute);
         gl.vertexAttribPointer(attribute,i===3?1:3,gl.FLOAT,false,40,i*12);
@@ -321,7 +368,7 @@ const spatial = (() => {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    let overlayRevision = -1;
+    let overlayRevision = -1, overlayW=0, overlayH=0;
     function composite(surface, revision) {
       if (gl.isContextLost()) return;
       gl.disable(gl.DEPTH_TEST);
@@ -334,7 +381,13 @@ const spatial = (() => {
       gl.uniform1i(panelLocation,0);
       if (overlayRevision !== revision) {
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
-        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,surface);
+        if(overlayW===surface.width && overlayH===surface.height) {
+          gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,surface);
+        } else {
+          gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,surface);
+          overlayW=surface.width;
+          overlayH=surface.height;
+        }
         overlayRevision = revision;
       }
       gl.enable(gl.BLEND);
@@ -344,7 +397,7 @@ const spatial = (() => {
       gl.disableVertexAttribArray(overlayPoint);
     }
 
-    return { begin, draw, composite, box, triangle, ball, orb, diamond };
+    return { begin, draw, composite, capture, replay, box, triangle, ball, orb, diamond };
   }
 
   return { create, camera, ray, hitBox, dot };

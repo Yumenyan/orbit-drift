@@ -155,7 +155,46 @@ const courseScene = (() => {
     g.diamond(0,height+.43,z,.37,.78,glow,.92);
   }
 
+  function landscape(g,stage,start,end,time) {
+    for(let row=Math.floor(start/4)*4;row<=end+9;row+=4) {
+      const z=(row+.9)*tileLength;
+      for(const side of [-1,1]) {
+        const seed=Math.abs((47*row+13*side)%31);
+        const x=side*(11.2+seed*.15), y=-2.9+seed*.04;
+        switch(stage.world) {
+          case "garden":
+            g.orb(x,y-1.2,z,3.5,.83,3.1,"#5b9966",.24);
+            g.box(x,y+.28,z,.15,1.4,.15,"#93704c",.18);
+            g.orb(x,y+1.72,z,.99,1.38,1.06,seed%2?"#78be65":"#babf72",.29);
+            g.diamond(x+Math.cos(time+seed)*1.4,y+2.5+Math.sin(time*2)*.26,z,.15,time,stage.candy,.75);
+            break;
+          case "glacier":
+            g.diamond(x,y+.1,z,2.6+seed*.016,.62,"#acd6f5",.35);
+            g.diamond(x-side*2.2,y-.7,z+.72,1.48,.21,"#dfedff",.53);
+            break;
+          case "lava":
+            g.orb(x,y-1.4,z,3.4,1.62,2.72,"#875064",.22);
+            g.orb(x,y-.25,z,2.14,.25,1.72,"#ffad61",.71);
+            for(let i=0;i<3;i++) {
+              g.diamond(x+(i-1)*.83,y+((time*1.3+i*.83+seed)%3.8),z+i*.42,.16,time+i,"#ffbb70",.9);
+            }
+            break;
+          case "deep":
+            for(let i=0;i<3;i++) {
+              const xx=x+(i-1)*.88;
+              g.diamond(xx,y-.17+i*.27,z+i*.63,.67+i*.08,time*.08+i,
+                i===1?"#aa85c9":"#db8eaf",.30);
+              const bob=(time*.64+i*.86+seed)%3.4;
+              g.orb(xx,y+bob,z+i*.66,.14,.14,.14,"#d3f6fa",.72);
+            }
+            break;
+        }
+      }
+    }
+  }
+
   function environment(g, stage, start, end, time) {
+    if(stage.world) { landscape(g,stage,start,end,time); return; }
     for (let row = start-9; row <= end+9; row++) {
       if (row%4 !== 0) continue;
       for (const side of [-1,1]) {
@@ -179,15 +218,30 @@ const courseScene = (() => {
     }
   }
 
+  const staticGeometry=new WeakMap();
   function draw(g, view, stage, rows, time, options) {
     const { start, end, editor, ball, collected, selection, hover, effects, previewBall, phase=time*3, state:run } = options;
     g.begin(view, stage);
-    if (!editor) environment(g,stage,start,end,time);
+    if (!editor || stage.world) environment(g,stage,start,end,time);
+    let cachedStage=staticGeometry.get(g);
+    if(cachedStage?.stage!==stage) { cachedStage={stage,rows:new Map()}; staticGeometry.set(g,cachedStage); }
+    const cache=cachedStage.rows;
     for (let row = start; row <= end; row++) {
       const segment = rows[row];
       if (!segment) continue;
       const z = (row+.5)*tileLength;
-      for (let lane = 0; lane < lanes; lane++) {
+      if(!/[^.xH=C-]/.test(segment)) {
+        const id=`${row}:${segment}:${editor}`;
+        const cached=cache.get(id);
+        if(cached) g.replay(cached);
+        else {
+          if(cache.size>=64) cache.delete(cache.keys().next().value);
+          const vertices=g.capture(()=>{
+            for(let lane=0;lane<lanes;lane++) tile(g,stage,segment[lane],laneX(lane),z,lane,row,0,editor,false,phase,false);
+          });
+          cache.set(id,vertices);
+        }
+      } else for (let lane = 0; lane < lanes; lane++) {
         const key=row*lanes+lane;
         const broken=run?.crumbles?.has(key) && run.elapsed>=run.crumbles.get(key);
         tile(g,stage,segment[lane],laneX(lane),z,lane,row,time,editor,collected?.has(key),phase,broken);
@@ -242,7 +296,8 @@ const courseScene = (() => {
   function lobby(g, view, stage, time, screen, compact) {
     g.begin(view, stage);
     const air = ["#ff91bb","#fff18a","#92ebd4","#a6a2f7","#70dbf1"];
-    for (let i=0;i<12;i++) {
+    if(stage.world) landscape(g,stage,-3,13,time);
+    for (let i=0;!stage.world && i<10;i++) {
       const side=i%2 ? 1 : -1;
       const x=side*(5+i*.82)+Math.sin(time*.52+i)*.55;
       const z=1+(i%6)*5.8;

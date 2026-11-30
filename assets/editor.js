@@ -25,6 +25,9 @@ const initialCourse = {
   rows: [".....", "..*..", ".H.H.", ".....", "..+..", "-----", "..*..", ".....", "CCCCC", ".....", ".....", "....."],
 };
 let rows = initialCourse.rows.slice();
+let editDifficulty="sour";
+let editorCharts=orbitChart.variants(rows,initialCourse.theme);
+let editorSessions={};
 let preferred = null;
 let boundChart = null;
 let palettePage=0;
@@ -177,21 +180,47 @@ studio.track.addEventListener("change", () => {
   saveDraft();
 });
 
+for(const [id,label] of Object.entries(orbitFormat.themes)) addOption(studio.theme,id,label);
+function rememberVariant() {
+  editorCharts[editDifficulty]={rows,theme:studio.theme.value};
+  editorSessions[editDifficulty]={selectedRow,selectedLane,history};
+}
+function switchEditorDifficulty(key) {
+  if(key===editDifficulty || !Object.hasOwn(editorCharts,key)) return;
+  rememberVariant();
+  editDifficulty=key;
+  rows=editorCharts[key].rows;
+  studio.theme.value=editorCharts[key].theme;
+  ({selectedRow,selectedLane,history}=editorSessions[key] ?? {selectedRow:0,selectedLane:centerLane,history:[]});
+  resetEditorCamera(selectedRow);
+  syncEditorTheme();
+  updateTools();
+  saveDraft();
+}
 function currentCourse() {
+  rememberVariant();
   const music = checkedPreferredTrack();
   return orbitFormat.course({
-    format: orbitFormat.fileType, version: 1, name: studio.name.value, theme: studio.theme.value, bpm: studio.bpm.value,
-    rows, ...(music ? { music } : {}), ...(boundChart ? {chart:boundChart} : {}),
+    format: orbitFormat.fileType, version: 2, name: studio.name.value, bpm: studio.bpm.value,
+    charts:editorCharts, ...(music ? { music } : {}), ...(boundChart ? {chart:boundChart} : {}),
   });
 }
+let draftTimer;
 function saveDraft() {
+  clearTimeout(draftTimer);
+  draftTimer=undefined;
   try { localStorage.setItem(draftKey, JSON.stringify(currentCourse())); } catch { /* An incomplete draft can keep being edited. */ }
 }
+function scheduleDraft() {
+  clearTimeout(draftTimer);
+  draftTimer=setTimeout(saveDraft,160);
+}
+window.addEventListener("pagehide",()=>{ if(draftTimer!==undefined) saveDraft(); });
 function updateTools() {
   const kind = kindsByKey[rows[selectedRow][selectedLane]];
-  const nextKey=studio.bpm.value+":"+rows.join("");
+  const nextKey=editDifficulty+":"+studio.bpm.value+":"+rows.join("");
   if(ratingKey!==nextKey) {
-    editorRating=orbitChart.difficulty(rows,Number(studio.bpm.value)||120);
+    editorRating=orbitChart.chartRating(rows,Number(studio.bpm.value)||120,editDifficulty);
     ratingKey=nextKey;
   }
   const rowTime=(selectedRow+4.5)*30/(Number(studio.bpm.value)||120)+(boundChart?.offset ?? 0);
@@ -247,7 +276,7 @@ function paintCell({ row, lane }, remember = true) {
   selectedLane = lane;
   if (changed) {
     rows[row] = value.slice(0,lane)+paint+value.slice(lane+1);
-    saveDraft();
+    scheduleDraft();
   }
   updateTools();
   return changed;
@@ -263,7 +292,8 @@ studio.undo.addEventListener("click", () => {
   if (!previous) return;
   ({ rows, selectedRow, selectedLane } = previous);
   if(previous.metadata) {
-    ({preferred,boundChart}=previous.metadata);
+    ({preferred,boundChart,editorCharts,editDifficulty}=previous.metadata);
+    editorSessions={};
     studio.name.value=previous.metadata.name;
     studio.theme.value=previous.metadata.theme;
     studio.bpm.value=previous.metadata.bpm;
@@ -296,13 +326,17 @@ studio.theme.addEventListener("change", syncEditorTheme);
 
 function showCourse(course) {
   mediaVersion++;
-  rows = [...course.rows];
+  const variants=course.charts ?? orbitChart.variants(course.rows,course.theme);
+  editorCharts=Object.fromEntries(orbitChart.difficulties.map(key=>[key,{theme:variants[key].theme,rows:[...variants[key].rows]}]));
+  editorSessions={};
+  editDifficulty="sour";
+  rows=editorCharts.sour.rows;
   selectedRow = 0;
   selectedLane = centerLane;
   resetEditorCamera();
   history = [];
   studio.name.value = course.name;
-  studio.theme.value = course.theme;
+  studio.theme.value = editorCharts.sour.theme;
   syncEditorTheme();
   studio.bpm.value = course.bpm;
   preferred = course.music ?? null;
@@ -389,7 +423,8 @@ byId("copy-stage").addEventListener("click", () => {
   courseRequest?.abort();
   const stage = stages[Number(templateStage.value)];
   showCourse({
-    name: `${stage.name}のコピー`, theme: stage.themeId, bpm: stage.bpm, rows: stage.editRows,
+    name: `${stage.name}のコピー`, bpm: stage.bpm,
+    charts:Object.fromEntries(orbitChart.difficulties.map(key=>[key,{theme:stage.variants[key].themeId,rows:stage.variants[key].editRows}])),
   });
   studio.courseUrl.value = "";
   saveDraft();
@@ -425,7 +460,7 @@ testButton.addEventListener("click", async () => {
     saveDraft();
     const {assets,warning} = await resolveAssets(course);
     if (state.mode !== "editor") return;
-    installCourse(course,assets);
+    installCourse(course,assets,true,editDifficulty);
     if (warning) notice(studio.status, warning, "error");
     state.returnMode = "editor";
     window.scrollTo(0, 0);
@@ -480,9 +515,10 @@ studio.audioFile.addEventListener("change",async()=>{
     const mime=/^audio\//.test(file.type)?file.type:"application/octet-stream";
     const audio=await orbitMedia.save(new Blob([file],{type:mime}));
     if(version!==mediaVersion) return;
+    rememberVariant();
     const backup={
       rows:rows.slice(),selectedRow,selectedLane,
-      metadata:{name:studio.name.value,theme:studio.theme.value,bpm:studio.bpm.value,preferred,boundChart},
+      metadata:{name:studio.name.value,theme:studio.theme.value,bpm:studio.bpm.value,preferred,boundChart,editorCharts,editDifficulty},
     };
     const title=file.name.replace(/\.[^.]+$/,"").slice(0,90).trim() || "アップロード曲";
     const chart={title,duration:analysis.duration,offset:analysis.offset,audio,jacket:boundChart?.jacket};
@@ -492,7 +528,7 @@ studio.audioFile.addEventListener("change",async()=>{
     saveDraft();
     const confidence=analysis.confidence ? "" : "（テンポは仮設定）";
     const storage=audio.persistent ? "" : " 音源を残すには .orbit で保存してください。";
-    notice(studio.status,`${analysis.bpm} BPM${confidence} · ${analysis.rows.length}行を生成しました。${storage}`,"ok");
+    notice(studio.status,`${analysis.bpm} BPM${confidence} · 3難易度（各${analysis.rows.length}行）を生成しました。${storage}`,"ok");
   } catch(error) {
     if(version===mediaVersion) notice(studio.status,error.message,"error");
   } finally { generating=false; }
@@ -520,7 +556,7 @@ async function addDraftChart() {
   try {
     const course=currentCourse();
     const {assets,warning}=await resolveAssets(course);
-    installCourse(course,assets);
+    installCourse(course,assets,true,editDifficulty);
     saveDraft();
     notice(studio.status,warning || "コース選択に譜面を追加しました。",warning?"error":"ok");
   } catch(error) { notice(studio.status,error.message,"error"); }

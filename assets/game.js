@@ -34,6 +34,14 @@ const themes = {
     sky: ["#ac9fff", "#ffe1f6"],
     deck: ["#ae8bf1", "#ded2ff", "#8868d2", "#f1d8fc"],
   },
+  garden: { theme:"WIND GARDEN", world:"garden", color:"#50af73", candy:"#ffa5c5", sky:["#96d9aa","#faf4bf"],
+    deck:["#81c975","#bfe9a4","#50a16a","#e9f3be"] },
+  glacier: { theme:"ICE VALLEY", world:"glacier", color:"#5b99db", candy:"#c6caff", sky:["#8cb6ec","#edf7ff"],
+    deck:["#9bcdf3","#d7f6ff","#619bcc","#edfaff"] },
+  lava: { theme:"EMBER ISLAND", world:"lava", color:"#ee8651", candy:"#ffd375", sky:["#ef9568","#ffd2a0"],
+    deck:["#d49689","#ffd0aa","#a7626c","#ffe4bd"] },
+  deep: { theme:"SUNLIT REEF", world:"deep", color:"#389cb8", candy:"#e98baa", sky:["#78cadd","#c8eee7"],
+    deck:["#79c8ba","#b7ecdc","#428eae","#ebefd8"] },
 };
 const builtInNotes = [60, 67, 72, 67, 62, 69, 74, 69, 64, 71, 76, 71, 65, 72, 77, 72];
 const tilesPerBeat = 2;
@@ -86,24 +94,35 @@ const stages = [
 const builtInCount = stages.length;
 function sizeCourse(stage) {
   stage.gemCount = stage.rows.join("").split("*").length - 1;
-  stage.rating = orbitChart.difficulty(stage.editRows ?? stage.rows,stage.bpm);
+  stage.rating = orbitChart.chartRating(stage.editRows ?? stage.rows,stage.bpm,stage.difficultyKey);
   stage.difficulty = stage.rating.label;
   stage.songTitle ??= stage.theme;
   stage.finish = (stage.rows.length - 1.35) * tileLength;
   return stage;
 }
-for (const stage of stages) {
-  stage.editRows = stage.sections.slice(0, 4).flat().concat(".....", "CCCCC", ".....", ...stage.sections.slice(4));
-  stage.rows = startRows.concat(stage.editRows, finishRows);
-  sizeCourse(stage);
+function songCharts(song,charts,intro) {
+  const variants=Object.fromEntries(orbitChart.difficulties.map(key=>{
+    const {theme,rows}=charts[key];
+    return [key,sizeCourse({...song,...themes[theme],themeId:theme,difficultyKey:key,
+      editRows:rows,rows:intro.concat(rows,finishRows)})];
+  }));
+  return {...variants.sour,variants};
+}
+for (const [index,stage] of stages.entries()) {
+  const rows=stage.sections.slice(0,4).flat().concat(".....","CCCCC",".....",...stage.sections.slice(4));
+  const charts=orbitChart.variants(rows,stage.themeId);
+  charts.sweet.theme=["garden","sunset","glacier"][index];
+  charts.spicy.theme=["deep","lava","night"][index];
+  stages[index]=songCharts({...stage,songTitle:stage.theme},charts,startRows);
 }
 const storeKey = "orbit-drift-v1";
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(storeKey) || "{}") || {}; } catch { /* Storage may be unavailable. */ }
 let records = Array.isArray(saved.records) ? saved.records : [];
 let soundEnabled = saved.sound !== false;
+const difficultyRecords=saved.difficultyRecords ?? {};
 function save() {
-  try { localStorage.setItem(storeKey, JSON.stringify({ records, sound: soundEnabled })); } catch { /* Play can continue. */ }
+  try { localStorage.setItem(storeKey, JSON.stringify({ records, difficultyRecords, sound: soundEnabled })); } catch { /* Play can continue. */ }
 }
 
 const ui = {
@@ -113,7 +132,7 @@ const ui = {
   sound: byId("sound-button"), touch: byId("touch-controls"), continue: byId("continue-button"),
   restart: byId("restart-button"), return: byId("menu-button"),
 };
-const state = { mode: "menu", returnMode: "menu", selected: 0, checkpoint: null, collected: new Set(), effects: [] };
+const state = { mode: "menu", returnMode: "menu", selected: 0, difficulty: "sour", checkpoint: null, collected: new Set(), effects: [] };
 const input = { pointer: null, jumpBuffer: 0, keys: new Set() };
 const library = { url: "", tracks: [], catalogCount: 0 };
 let customStage = null;
@@ -125,14 +144,15 @@ let trackGeneration = 0;
 let cameraX = 0;
 let messageTime = 0;
 let clock = 0;
-const activeStage = () => stages[state.selected];
+const activeStage = () => stages[state.selected].variants[state.difficulty];
 const progress = () => clamp(Math.floor(state.z / activeStage().finish * 100), 0, 100);
 const laneX = (lane) => (lane - centerLane) * laneWidth;
+const recordFor=(index,key)=>key==="sour" ? records[index] : difficultyRecords[index+":"+key];
 
 function refreshRecords() {
   ui.cards.querySelectorAll("button").forEach((button, index) => {
     button.setAttribute("aria-pressed", index === state.selected);
-    const record = records[index];
+    const record = recordFor(index,state.difficulty);
     button.querySelector(".stage-best").textContent = record ? (record.clear ? "★ CLEAR" : `${record.progress}%`) : "—";
   });
 }
@@ -142,6 +162,11 @@ function selectStage(index) {
   byId("preview-number").textContent = `STAGE ${String(index + 1).padStart(2, "0")}`;
   byId("preview-name").textContent = activeStage().theme;
   refreshRecords();
+}
+function selectDifficulty(key) {
+  if(!orbitChart.difficulties.includes(key)) return;
+  state.difficulty=key;
+  selectStage(state.selected);
 }
 function renderCards() {
   ui.cards.replaceChildren();
@@ -176,27 +201,23 @@ function chartStage(course,assets={}) {
   const bpm=track?.bpm ?? course.bpm;
   const file=assets.file;
   const music=file ? {title,bpm,file,offset:chart?.offset ?? 0} : track;
-  return sizeCourse({
-    ...theme, themeId:course.theme, name:course.name, bpm, speed:10, notes:builtInNotes,
-    editRows:course.rows, songTitle:title, track:music,
-    jacket:assets.jacket ?? track?.jacket,
-    rows:customStartRows.concat(course.rows,finishRows),
-  });
+  return songCharts({name:course.name,bpm,speed:10,notes:builtInNotes,songTitle:title,track:music,
+    jacket:assets.jacket ?? track?.jacket}, course.charts ?? orbitChart.variants(course.rows,course.theme),customStartRows);
 }
 function replaceCatalogStages(entries, selectFirst = false) {
-  const active=activeStage();
+  const active=stages[state.selected];
   stages.splice(builtInCount,stages.length-builtInCount,...entries,...(customStage?[customStage]:[]));
   renderCards();
   const index=stages.indexOf(active);
   selectStage(selectFirst && entries.length ? builtInCount : Math.max(0,index));
 }
-function installCourse(course,assets={},select=true) {
+function installCourse(course,assets={},select=true,key=state.difficulty) {
   const previous=stages.indexOf(customStage);
   customStage=chartStage(course,assets);
   if(previous>=0) stages[previous]=customStage;
   else stages.push(customStage);
   renderCards();
-  if(select) selectStage(stages.indexOf(customStage));
+  if(select) { state.difficulty=key; selectStage(stages.indexOf(customStage)); }
 }
 renderCards();
 selectStage(0);
@@ -272,8 +293,10 @@ function startRun(useCheckpoint = false) {
   releaseInput();
   document.activeElement?.blur();
   unlockAudio();
-  setMode("playing");
-  startTrack();
+  state.countdownEnd=performance.now()+3000;
+  state.goTime=0;
+  setMode("countdown");
+  prepareTrack();
   ui.percent.textContent = `${progress()}%`;
   updateHud();
 }
@@ -284,12 +307,15 @@ function announce(message) {
 }
 function storeProgress(clear) {
   if (state.selected >= builtInCount) return;
-  const previous = records[state.selected] || {};
-  records[state.selected] = {
-    progress: Math.max(progress(), previous.progress || 0),
+  const key=`${state.selected}:${state.difficulty}`;
+  const previous=recordFor(state.selected,state.difficulty) ?? {};
+  const record={
+    progress: Math.max(progress(),previous.progress || 0),
     clear: clear || Boolean(previous.clear),
-    gems: Math.max(state.collected.size, previous.gems || 0),
+    gems: Math.max(state.collected.size,previous.gems || 0),
   };
+  if(state.difficulty==="sour") records[state.selected]=record;
+  else difficultyRecords[key]=record;
   save();
   refreshRecords();
 }
@@ -303,12 +329,18 @@ function showDialog(mode, tag, title, description, action, restart = true) {
   setMode(mode);
 }
 function pause() {
-  if (state.mode !== "playing") return;
+  if (!["playing","countdown"].includes(state.mode)) return;
+  state.countdownRemaining=state.mode==="countdown" ? Math.max(0,state.countdownEnd-performance.now()) : null;
   showDialog("paused", "PAUSE", "一時停止", activeStage().name, "再開");
 }
 function resume() {
   document.activeElement?.blur();
   unlockAudio();
+  if(state.countdownRemaining!==null) {
+    state.countdownEnd=performance.now()+state.countdownRemaining;
+    setMode("countdown");
+    return;
+  }
   setMode("playing");
   if (state.track) playTrack(trackGeneration);
 }
@@ -439,13 +471,12 @@ function playTrack(generation) {
     }
   });
 }
-function startTrack() {
-  const generation = ++trackGeneration;
+function prepareTrack() {
+  ++trackGeneration;
   accumulator = 0;
   if (!state.track) { trackPlayer.pause(); trackPlayer.removeAttribute("src"); trackPlayer.load(); return; }
   trackPlayer.src = state.track.file;
   trackPlayer.currentTime = state.seek;
-  playTrack(generation);
 }
 trackPlayer.addEventListener("ended", () => {
   if(state.mode!=="playing" || !state.track) return;
@@ -490,7 +521,7 @@ window.addEventListener("keydown", (event) => {
     }
   }
   if (event.code === "Escape" && !event.repeat) {
-    if (state.mode === "playing") pause();
+    if (state.mode === "playing" || state.mode==="countdown") pause();
     else if (state.mode === "paused") resume();
     return;
   }
@@ -769,11 +800,18 @@ function render() {
 }
 
 let previous = 0;
+let lastDraw=0, drawMode, drawModeAt=0, editorFrameTime=0;
 let accumulator = 0;
 const stepSize = 1 / 120;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 function frame(now) {
   const dt = previous ? clamp((now - previous) / 1000, 0, .065) : 0;
+  if (state.mode==="countdown" && now>=state.countdownEnd) {
+    state.goTime=.62;
+    setMode("playing");
+    if(state.track) playTrack(trackGeneration);
+  }
+  state.goTime=Math.max(0,(state.goTime ?? 0)-dt);
   previous = now;
   if (["playing","falling","impact","clear"].includes(state.mode) || (state.mode === "menu" && !reducedMotion.matches)) clock += dt;
   if (state.mode === "playing") {
@@ -789,8 +827,16 @@ function frame(now) {
   }
   if (state.mode === "falling" || state.mode === "impact") updateFailure(dt);
   if (state.mode === "clear") updateEffects(dt);
-  if (state.mode === "editor") renderEditor(dt);
-  else render();
+  editorFrameTime+=dt;
+  const interval=1000/(state.mode==="playing" ? 60 : 30)-1;
+  const frozen=["paused","failed"].includes(state.mode) && now-drawModeAt>375;
+  if(drawMode!==state.mode || (now-lastDraw>=interval && (!frozen || canvasUI.needsFrame()))) {
+    if(drawMode!==state.mode) {drawMode=state.mode;drawModeAt=now;}
+    if (state.mode === "editor") renderEditor(editorFrameTime);
+    else render();
+    lastDraw=now;
+    editorFrameTime=0;
+  }
   window.requestAnimationFrame(frame);
 }
 document.addEventListener("DOMContentLoaded", () => window.requestAnimationFrame(frame), { once: true });

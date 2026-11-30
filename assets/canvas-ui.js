@@ -103,6 +103,11 @@ const canvasUI = (() => {
   }
   function button(id,label,x,y,w,h,fn,options={}) {
     const { tone=cream, edge=ink, color=ink, glyph, font=jp, size=14, selected=false, enabled=true } = options;
+    if(state.mode==="editor") {
+      capsuleButton(id,label,x,y,w,h,fn,{top:tone===cream?"#ffffff":tone,bottom:selected?"#80cae6":"#d8f2fd",
+        color:"#176488",glyph,font,size,enabled});
+      return;
+    }
     const hot = enabled && (hover === id || document.activeElement?.id === id);
     const down = enabled && pressed?.id === id;
     const shift = down ? 2 : hot ? -1.5 : 0;
@@ -224,6 +229,7 @@ const canvasUI = (() => {
   }
 
   function navigate(next) {
+    if(next==="courses") { lastSong=-1; listOffset=0; }
     page=next;
     picker=null; dialog=""; hover=null; pressed=null;
     dirty=true;
@@ -293,17 +299,18 @@ const canvasUI = (() => {
   }
   function homePage() {
     const mini=width<690, gap=mini?12:27, yy=mini?13:22;
-    const won=records.slice(0,builtInCount).filter(record=>record?.clear).length;
-    const gems=records.slice(0,builtInCount).reduce((sum,record)=>sum+(Number(record?.gems)||0),0);
+    const scores=stages.slice(0,builtInCount).flatMap((_,index)=>orbitChart.difficulties.map(key=>recordFor(index,key)));
+    const won=scores.filter(record=>record?.clear).length;
+    const gems=scores.reduce((sum,record)=>sum+(Number(record?.gems)||0),0);
     const cardW=mini?Math.min(width*.54,198):263;
     const cardH=mini?65:86;
     capsule(gap,yy,cardW,cardH,"#d8f5fbdc","#a4e3f3f5","#f8ffff",4);
     text("ローカルプレイヤー",gap+14,yy+cardH*.29,mini?12:17,"#12698f",jp,900,"left",cardW-25);
-    text(`${won} / ${builtInCount} CLEAR`,gap+14,yy+cardH*.67,mini?9:12,"#176488",dataFont,700);
+    text(`${won} / ${scores.length} CLEAR`,gap+14,yy+cardH*.67,mini?9:12,"#176488",dataFont,700);
     const span=cardW-(mini?86:103);
     const barX=gap+cardW-span-12, barY=yy+cardH*.62;
     shape(barX,barY,span,mini?10:13,8,"#e9fbfb");
-    if(won) shape(barX,barY,span*won/builtInCount,mini?10:13,8,"#38bcbf");
+    if(won) shape(barX,barY,span*won/scores.length,mini?10:13,8,"#38bcbf");
     const gemW=mini?56:114, gemH=mini?35:46;
     const soonW=mini?43:131;
     const gx=width-gap-gemW-soonW-8;
@@ -396,74 +403,82 @@ const canvasUI = (() => {
     }
     ctx.restore();
   }
+  let listOffset=0, songsArea=null, listDrag=null, lastSong=-1;
+  function difficultyTabs(x,y,w,h,variant,choose,ratingsByKey) {
+    const gap=5, column=(w-gap*2)/3;
+    for (const [i,key] of orbitChart.difficulties.entries()) {
+      const [tone,light]=ratings[i];
+      const selected=variant===key;
+      const level=ratingsByKey?.[key]?.rating.level;
+      const title=orbitChart.labels[key]+(level==null?"":" "+level);
+      capsuleButton("difficulty-"+key,title,x+i*(column+gap),y,column,h,()=>choose(key),{
+        top:selected?light:"#f8feff",bottom:selected?tone:"#e6f6fd",color:selected?"#fff":tone,
+        font:english,size:Math.min(18,column*.162),
+      });
+    }
+  }
   function coursesPage() {
     const mini=width<730;
     const gap=mini?14:31;
-    const top=mini?13:22;
-    const short=height<575;
+    const short=height<590;
     backTop("modes");
     const listW=mini?width-gap*2:Math.min(width*.43,595);
-    const stage=activeStage(), i=state.selected, rating=stage.rating;
+    const song=stages[state.selected], stage=activeStage(), i=state.selected;
     const center=mini?width/2:width*.735;
-    const r=mini?Math.min(width*.21,height*.106,83):Math.min(width*.14,height*.187,164);
-    const artY=mini?top+49+r:Math.max(69+r,height*.33);
-    const nameY=artY+r+(mini?19:29);
-    const badgeY=nameY+(mini?21:34);
-    const badgeR=mini?Math.min(19,height*.032):Math.min(31,height*.062);
-    const listY=mini?badgeY+badgeR*2+15:Math.max(93,height*.173);
+    const r=mini?Math.min(width*.155,height*.084,69):Math.min(width*.139,height*.178,155);
+    const artY=mini?57+r:Math.max(67+r,height*.316);
+    const nameY=artY+r+(mini?17:24);
+    const tabsY=nameY+(mini?17:23);
+    const tabsW=mini?Math.min(width-28,345):Math.min(width*.43,395);
+    const tabH=mini?35:43;
     const bottomH=mini?42:47, footerY=height-gap-bottomH;
-    const selectY=mini?footerY-40:footerY-54;
-    const maxVisible=short?3:4;
-    const first=Math.floor(i/maxVisible)*maxVisible;
-    const visible=stages.slice(first,first+maxVisible);
-    const rowGap=mini?5:10;
-    const rowsEnd=mini ? selectY-34 : height-97;
-    const rowH=Math.min(mini?47:92,Math.max(28,(rowsEnd-listY-(visible.length-1)*rowGap)/visible.length));
-    jacket(center,artY,r,stage,i);
-    if (!mini) text("選曲",gap,listY-19,short?17:23,"#165f86",displayJP,400);
-    text(stage.songTitle,center,nameY,mini?17:Math.min(28,width*.025),"#14597e",displayJP,400,"center",mini?width-29:width*.43);
-    const [tone,light]=ratings[rating.category];
-    const by=badgeY+badgeR;
-    const badgeX=center-(mini?52:81);
-    const grade=ctx.createLinearGradient(0,by-badgeR,0,by+badgeR);
-    grade.addColorStop(0,light);grade.addColorStop(1,tone);
-    oval(badgeX,by+3,badgeR+2,badgeR+2,"#205c7b35");
-    oval(badgeX,by,badgeR+2,badgeR+2,"#fff");
-    oval(badgeX,by,badgeR,badgeR,grade);
-    text(rating.level,badgeX,by,mini?18:26,"#fff",english,700,"center");
-    text(rating.label,badgeX+badgeR+9,by-(mini?4:7),mini?15:24,tone,english,700);
-    text("予測レベル",badgeX+badgeR+9,by+(mini?9:13),mini?8:11,"#206684",jp,800);
-    for (const [j,item] of visible.entries()) {
-      const index=first+j;
-      const yy=listY+j*(rowH+rowGap);
+    const musicY=footerY-42;
+    const listY=mini?tabsY+tabH+13:Math.max(92,height*.174);
+    const listH=Math.max(31,(mini?musicY-11:height-46)-listY);
+    const rowH=mini?55:short?63:83, rowGap=mini?5:9;
+    const step=rowH+rowGap;
+    const maxScroll=Math.max(0,stages.length*step-rowGap-listH);
+    if(i!==lastSong) {
+      listOffset=clamp(listOffset,i*step+rowH-listH,i*step);
+      lastSong=i;
+    }
+    listOffset=clamp(listOffset,0,maxScroll);
+    songsArea={x:gap,y:listY,w:listW,h:listH,maxScroll};
+    jacket(center,artY,r,song,i);
+    if(!mini) text("選曲",gap,listY-18,short?17:23,"#165f86",displayJP,400);
+    text(song.songTitle,center,nameY,mini?17:Math.min(28,width*.025),"#14597e",displayJP,400,"center",mini?width-29:width*.43);
+    difficultyTabs(center-tabsW/2,tabsY,tabsW,tabH,state.difficulty,selectDifficulty,song.variants);
+    const first=Math.floor(listOffset/step);
+    const last=Math.min(stages.length,Math.ceil((listOffset+listH)/step));
+    const rowW=listW-(maxScroll>0?12:0);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(gap-1,listY-1,listW+2,listH+2); ctx.clip();
+    for(let index=first;index<last;index++) {
+      const item=stages[index];
+      const yy=listY+index*step-listOffset;
       const active=i===index, hot=hover==="stage-"+index;
-      const swatch=stageSwatches[index % stageSwatches.length];
-      capsule(gap,yy,listW,rowH,active||hot?swatch:"#e3f9ffed",active?"#a7e8fa":"#a3def4e8","#fff",active?5:3);
+      const swatch=stageSwatches[index%stageSwatches.length];
+      capsule(gap,yy,rowW,rowH,active||hot?swatch:"#e3f9ffed",active?"#a7e8fa":"#a3def4e8","#fff",active?5:3);
       const rr=Math.min(rowH*.30,25), cx=gap+rr+8, cy=yy+rowH/2;
       oval(cx,cy,rr,rr,active?"#fbffff":"#def7fb");
-      text(item.rating.level,cx,cy,mini?14:21,"#16789f",english,700,"center");
-      const details=rowH>47;
-      text(item.songTitle,cx+rr+9,cy-(details?8:0),mini?12:Math.min(18,width*.021),"#125477",jp,900,"left",listW-rr*2-94);
-      const info=item.songTitle===item.name ? item.rating.label : item.name;
-      if(details) text(info,cx+rr+9,cy+12,11,"#196b91",jp,800,"left",listW-rr*2-94);
-      text(item.rating.label,gap+listW-13,cy,mini?10:13,ratings[item.rating.category][0],english,700,"right");
-      action("stage-"+index,gap,yy,listW,rowH,()=>ui.cards.children[index].click());
+      text(String(index+1).padStart(2,"0"),cx,cy,mini?13:19,"#16789f",english,700,"center");
+      text(item.songTitle,cx+rr+9,cy-8,mini?12:Math.min(18,width*.021),"#125477",jp,900,"left",rowW-rr*2-57);
+      text(item.name,cx+rr+9,cy+12,10,"#196b91",jp,800,"left",rowW-rr*2-57);
+      const top=Math.max(yy,listY), bottom=Math.min(yy+rowH,listY+listH);
+      if(bottom>top) action("stage-"+index,gap,top,rowW,bottom-top,()=>selectStage(index));
     }
-    if(stages.length>maxVisible) {
-      const paginationY=listY+visible.length*(rowH+rowGap)+1;
-      const chapter=Math.floor(first/maxVisible)+1;
-      const total=Math.ceil(stages.length/maxVisible);
-      capsuleButton("courses-prev","‹",gap,paginationY,37,27,()=>selectStage(Math.max(0,first-maxVisible)),{enabled:chapter>1,size:17});
-      capsuleButton("courses-next","›",gap+43,paginationY,37,27,()=>selectStage(Math.min(stages.length-1,first+maxVisible)),{enabled:chapter<total,size:17});
-      text(`${chapter} / ${total}`,gap+91,paginationY+13,11,"#176488",dataFont,700);
+    ctx.restore();
+    if(maxScroll>0) {
+      const thumbH=Math.max(22,listH*listH/(listH+maxScroll));
+      const thumbY=listY+(listH-thumbH)*listOffset/maxScroll;
+      shape(gap+listW-7,listY,7,listH,4,"#e9fafdd7");
+      shape(gap+listW-7,thumbY,7,thumbH,4,"#509cb9");
+      songsArea.thumbH=thumbH;
     }
     const playW=mini?Math.min(width-28,277):Math.min(width*.33,323);
-    const playY=mini?footerY:Math.max(badgeY+badgeR*2+17,footerY-1);
-    const playX=center-playW/2;
-    capsuleButton("start-button","プレイ！",playX,Math.min(playY,height-bottomH-8),playW,bottomH,click("start-button"),
+    capsuleButton("start-button","プレイ！",center-playW/2,footerY,playW,bottomH,click("start-button"),
       {top:"#68d2fa",bottom:"#1b91c9",color:"#fff",glyph:"play",size:mini?17:21,enabled:!ui.start.disabled});
     const subX=center-(mini?91:118);
-    const musicY=mini?selectY:Math.min(selectY,playY-48);
     text(`${stage.bpm} BPM`,subX,musicY+16,12,"#126387",dataFont,700);
     capsuleButton("catalog-settings","曲一覧の設定",subX+(mini?78:115),musicY,mini?104:120,32,()=>{dialog="music";},{size:11});
   }
@@ -531,6 +546,17 @@ const canvasUI = (() => {
       gradient.addColorStop(.4,"#efdfff00"); gradient.addColorStop(1,`rgba(203,151,235,${age*.38})`);
       ctx.fillStyle=gradient; ctx.fillRect(0,0,width,height);
     }
+    if(state.mode==="countdown" || state.goTime>0 && state.mode==="playing") {
+      const remaining=Math.max(0,state.countdownEnd-performance.now());
+      const token=state.mode==="countdown" ? String(Math.max(1,Math.ceil(remaining/1000))) : "GO!";
+      const scale=state.mode==="countdown" ? .88+.12*Math.min(1,(1000-remaining%1000)/190) : 1.12;
+      const size=Math.min(width*.37,height*.24,194)*scale;
+      const y=height*.43;
+      ctx.font=`700 ${size}px ${english}`;
+      ctx.textBaseline="middle"; ctx.textAlign="center"; ctx.lineJoin="round";
+      ctx.lineWidth=size*.10; ctx.strokeStyle="#fff"; ctx.strokeText(token,width/2,y);
+      text(token,width/2,y,size,token==="GO!"?"#16a999":"#168ecd",english,700,"center");
+    }
     if (!ui.overlay.hidden) result();
   }
 
@@ -593,14 +619,14 @@ const canvasUI = (() => {
     const canvasTop = mini ? 14 : 19;
     const paneW = mini ? width-2*gap : 276;
     const compactPalette = mini && width < 345;
-    const paneH = mini ? (editorPanel==="tiles" ? (compactPalette ? 253 : 213) : 291) : (editorPanel==="tiles" ? 441 : 350);
+    const paneH = (mini ? (editorPanel==="tiles" ? (compactPalette ? 253 : 213) : 291) : (editorPanel==="tiles" ? 441 : 350))+34;
     const x = width-gap-paneW;
     const y = mini ? height-gap-paneH : 87;
     const left = x+11;
     const inner = paneW-22;
     const title = mini ? "エディター" : "ステージエディター";
     const labelW = mini ? 119 : 209;
-    bite(gap,canvasTop,labelW,control,"#ffe9f3",ink,14,4);
+    capsule(gap,canvasTop,labelW,control,"#ffffff","#d6f1fc");
     star(gap+15,canvasTop+control/2,8,pink,.13);
     text(title,gap+29,canvasTop+control/2,mini ? 12 : 15,ink,displayJP,400);
     button("close-editor","ゲームに戻る",width-gap-control-116,canvasTop,108,control,
@@ -622,16 +648,18 @@ const canvasUI = (() => {
     const captionY = mini ? y-38 : height-52;
     const captionW = mini && editorPanel==="tiles" ? (width-2*gap)*.56 : Math.min(width-2*gap,255);
     if (captionY>camY+32) {
-      bite(gap,captionY,captionW,29,"#f9e7ff",ink,11,3);
+      capsule(gap,captionY,captionW,29,"#fff","#def4fb");
       text(selected,gap+11,captionY+15,11,ink,jp,900,"left",captionW-21);
       action("row-position",gap,captionY,captionW,29,()=>{studio.jumpRow.value=selectedRow+1;dialog="position";});
     }
-    bite(x,y,paneW,paneH,"#fffaf3f7",violet,20,5);
+    shape(x,y+5,paneW,paneH,21,"#24769947");
+    shape(x,y,paneW,paneH,21,"#eaf9fff7","#fff",3);
     action("editor-panel",x,y,paneW,paneH,()=>{});
+    difficultyTabs(left,y+8,inner,29,editDifficulty,switchEditorDifficulty);
     const tabW = (inner-7)/2;
-    button("editor-tiles","タイル",left,y+10,tabW,31,() => { editorPanel="tiles"; },
+    button("editor-tiles","タイル",left,y+44,tabW,31,() => { editorPanel="tiles"; },
       {tone:editorPanel==="tiles" ? "#c6f2f0" : cream,size:12});
-    button("editor-settings","コース設定",left+tabW+7,y+10,tabW,31,() => { editorPanel="course"; },
+    button("editor-settings","コース設定",left+tabW+7,y+44,tabW,31,() => { editorPanel="course"; },
       {tone:editorPanel==="course" ? "#ffd7ed" : cream,size:12});
     if (editorPanel==="tiles") {
       const columns = mini ? (compactPalette ? 3 : 4) : 1;
@@ -642,14 +670,14 @@ const canvasUI = (() => {
       const pageStart=palettePage*paletteSize;
       for (const [i,item] of tileKinds.slice(pageStart,pageStart+paletteSize).entries()) {
         const itemX = left+(i%columns)*(cellW+5);
-        const itemY = y+51+Math.floor(i/columns)*step;
+        const itemY = y+85+Math.floor(i/columns)*step;
         const active = paint===item.key;
         const tileLabel = (mini ? (item.key==="C" ? "チェック" : item.name)
           : `${i+1}   ${item.icon}   ${item.name}`);
         button("paint-"+i,tileLabel,itemX,itemY,cellW,cellH,
           () => palette.children[pageStart+i].click(),{tone:active ? item.color ?? tileColors[i] : cream,edge:active ? violet : ink,size:mini ? 10 : 12,selected:active});
       }
-      const ry = y+(mini ? (compactPalette ? 172 : 133) : 355);
+      const ry = y+34+(mini ? (compactPalette ? 172 : 133) : 355);
       const items = [["insert-row","＋ 行"],["remove-row","− 行"],["append-rows","末尾＋4"],["undo-edit","戻す"]];
       const rw = (inner-15)/4;
       for (const [i,[id,label]] of items.entries()) {
@@ -661,7 +689,7 @@ const canvasUI = (() => {
       text(`${palettePage+1} / ${paletteCount} · ${editorRating.label} Lv.${editorRating.level}`,left+85,py+11,10,violet,dataFont,700,
         "left",inner-86);
     } else {
-      const fieldY = y+54;
+      const fieldY = y+88;
       text("コース名",left,fieldY+8,11,violet);
       field(studio.name,left+58,fieldY-7,inner-58,30);
       const half = (inner-8)/2;
@@ -706,7 +734,8 @@ const canvasUI = (() => {
       dialog==="nav" ? 220 : dialog==="help" || dialog==="import" ? 263 : 226;
     const y=Math.max(14,(height-h)/2);
     const gap=17, inner=w-gap*2;
-    bite(x,y,w,h,"#fff9ee",violet,23,6);
+    if(state.mode==="editor") shape(x,y,w,h,23,"#eefaff","#fff",4);
+    else bite(x,y,w,h,"#fff9ee",violet,23,6);
     const heading={ chart:"曲・ジャケット", position:"行へ移動", music:"曲一覧の設定", import:"コースを読み込む",
       help:"エディターの操作", nav:"MENU", soon:pendingFeature };
     text(heading[dialog],x+gap,y+29,Math.min(19,w*.052),ink,displayJP,400);
@@ -768,7 +797,8 @@ const canvasUI = (() => {
     const w=Math.min(420,width-24);
     const shown=Math.min(entries.length, Math.max(1,Math.min(7,Math.floor((height-125)/37))));
     const x=(width-w)/2,y=(height-shown*37-105)/2;
-    bite(x,y,w,shown*37+101,"#fffaf5",violet,23,6);
+    if(state.mode==="editor") shape(x,y,w,shown*37+101,23,"#eefaff","#fff",4);
+    else bite(x,y,w,shown*37+101,"#fffaf5",violet,23,6);
     text("選択",x+17,y+27,18,violet,displayJP,400);
     button("close-picker","×",x+w-50,y+10,34,33,()=>{picker=null;},{size:19});
     const first=clamp(picker.top,0,Math.max(0,entries.length-shown));
@@ -785,6 +815,10 @@ const canvasUI = (() => {
       {enabled:first+shown<entries.length,size:11});
   }
 
+  let modelStamp="";
+  function needsFrame() {
+    return dirty || !lastHost || lastHost.clientWidth!==width || lastHost.clientHeight!==height;
+  }
   function draw(renderer,host) {
     if (!warmFonts) {
       warmFonts = true;
@@ -803,7 +837,17 @@ const canvasUI = (() => {
       lastMode=state.mode; lastHost=host; picker=null; dialog=""; hover=null; pressed=null;
       modeEntered=now/1000;
     }
-    if (dirty || modeChanged || w!==width || h!==height || scale!==density || now-lastPaint>41) {
+    const stage=activeStage();
+    const model=state.mode==="editor" ? [editDifficulty,editorPanel,paint,palettePage,editorRating?.level,studio.name.value,studio.theme.value,
+      studio.bpm.value,studio.track.value,studio.track.options.length,studio.status.textContent,studio.musicStatus.textContent,
+      byId("row-count").textContent,orbitMode,generating,testButton.disabled,boundChart?.title,studio.chartTitle.value,studio.chartOffset.value].join("|") :
+      [page,state.selected,state.difficulty,stage.songTitle,stage.jacket,stages.length,library.url,soundEnabled,ui.start.disabled,
+        ui.percent.textContent,ui.gems.textContent,ui.toast.hidden,ui.toast.textContent,state.goTime>0,studio.musicStatus.textContent].join("|");
+    const animating=(state.mode==="menu" && (page==="title" || page==="courses")) || state.mode==="clear" ||
+      state.mode==="countdown" || state.goTime>0 || state.mode==="impact" || state.mode==="falling" ||
+      (state.mode==="paused" || state.mode==="failed") && now-modeEntered*1000<300;
+    if (dirty || modeChanged || model!==modelStamp || w!==width || h!==height || scale!==density || animating && now-lastPaint>82) {
+      modelStamp=model;
       if (w!==width || h!==height || scale!==density) {
         width=w; height=h; density=scale;
         surface.width=Math.round(w*scale); surface.height=Math.round(h*scale);
@@ -812,6 +856,7 @@ const canvasUI = (() => {
       lastPaint=now;
       dirty=false;
       hits=[];
+      songsArea=null;
       ctx.setTransform(density,0,0,density,0,0);
       ctx.clearRect(0,0,width,height);
       if (state.mode==="editor") editor();
@@ -829,10 +874,32 @@ const canvasUI = (() => {
     const x=event.clientX-rect.left, y=event.clientY-rect.top;
     return hits.findLast(hit=>x>=hit.x && x<=hit.x+hit.w && y>=hit.y && y<=hit.y+hit.h);
   }
+  function insideSongs(event,host) {
+    if(!songsArea || picker || dialog || state.mode!=="menu" || page!=="courses") return false;
+    const rect=host.getBoundingClientRect();
+    const x=event.clientX-rect.left, y=event.clientY-rect.top;
+    const area=songsArea;
+    return x>=area.x && x<=area.x+area.w && y>=area.y && y<=area.y+area.h;
+  }
+  function scrollSongs(offset) {
+    listOffset=clamp(offset,0,songsArea.maxScroll);
+    dirty=true;
+  }
   function listen(host) {
     host.addEventListener("pointerdown",event=>{
       if (host!==lastHost) return;
       const hit=target(host,event);
+      if(event.button===0 && insideSongs(event,host)) {
+        const rect=host.getBoundingClientRect();
+        const area=songsArea;
+        const bar=area.maxScroll>0 && event.clientX-rect.left>=area.x+area.w-11;
+        listDrag={pointer:event.pointerId,y:event.clientY,offset:listOffset,bar,hit,moved:false};
+        if(bar) scrollSongs((event.clientY-rect.top-area.y-area.thumbH/2)*area.maxScroll/Math.max(1,area.h-area.thumbH));
+        host.setPointerCapture(event.pointerId);
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       if (!hit && !picker && !dialog) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -843,6 +910,14 @@ const canvasUI = (() => {
       }
     },true);
     host.addEventListener("pointerup",event=>{
+      if(host===lastHost && listDrag?.pointer===event.pointerId) {
+        const drag=listDrag;
+        listDrag=null;
+        if(!drag.moved && !drag.bar && target(host,event)?.id===drag.hit?.id) drag.hit?.fn();
+        event.stopImmediatePropagation();
+        dirty=true;
+        return;
+      }
       if (host!==lastHost || pressed?.pointer!==event.pointerId) return;
       const hit=target(host,event);
       const id=pressed.id;
@@ -853,6 +928,16 @@ const canvasUI = (() => {
     },true);
     host.addEventListener("pointermove",event=>{
       if (host!==lastHost || (host===editorView && editorPointer)) return;
+      if(listDrag?.pointer===event.pointerId && songsArea) {
+        const drag=listDrag, delta=event.clientY-drag.y;
+        if(Math.abs(delta)>5) drag.moved=true;
+        if(drag.bar) {
+          const rect=host.getBoundingClientRect(), area=songsArea;
+          scrollSongs((event.clientY-rect.top-area.y-area.thumbH/2)*area.maxScroll/Math.max(1,area.h-area.thumbH));
+        } else if(drag.moved) scrollSongs(drag.offset-delta);
+        event.stopImmediatePropagation();
+        return;
+      }
       const hit=target(host,event);
       const next=hit?.id ?? null;
       if (hover!==next) { hover=next; dirty=true; }
@@ -865,10 +950,18 @@ const canvasUI = (() => {
     host.addEventListener("pointerleave",()=>{ hover=null; dirty=true; host.style.cursor=""; });
     for (const evt of ["pointercancel","lostpointercapture"]) {
       host.addEventListener(evt,event=>{
+        if(listDrag?.pointer===event.pointerId) listDrag=null;
         if (pressed?.pointer===event.pointerId) { pressed=null; dirty=true; }
       });
     }
     host.addEventListener("wheel",event=>{
+      if(host===lastHost && insideSongs(event,host)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const factor=event.deltaMode===1 ? 18 : event.deltaMode===2 ? songsArea.h : 1;
+        scrollSongs(listOffset+event.deltaY*factor);
+        return;
+      }
       if (host!==lastHost || (!picker && !dialog && !target(host,event))) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -932,5 +1025,5 @@ const canvasUI = (() => {
   });
   listen(canvas);
   listen(editorView);
-  return { draw, screen: () => page };
+  return { draw, needsFrame, screen: () => page };
 })();

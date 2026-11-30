@@ -20,6 +20,40 @@ const orbitChart = (() => {
   const limits = { maxAudio: 24*1024*1024, maxJacket: 1024*1024, maxDuration: 360, maxPackage: 35*1024*1024 };
   const safeRange = (n,min,max)=>Math.min(max,Math.max(min,n));
 
+  const difficulties=["sweet","sour","spicy"];
+  const labels={sweet:"Sweet",sour:"Sour",spicy:"Spicy"};
+  function variants(rows,theme) {
+    const sweet=rows.map((row,index)=>{
+      if(row.includes("C")) return "CCCCC";
+      const left=index%5===1 && "xHMT".includes(row[0]) ? "x" : ".";
+      const right=index%5===3 && "xHMT".includes(row[4]) ? "x" : ".";
+      const middle=row.includes("*") ? "*" : row.includes("+") && index>2 ? "+" : ".";
+      return left+"."+middle+"."+right;
+    });
+    const spicy=rows.map((row,index)=>{
+      if(row.includes("C")) return "CCCCC";
+      if(index<5 || index>=rows.length-3) return row.includes("*") ? "..*.." : ".....";
+      const trail=[2,1,1,3,3,2];
+      const lane=trail[Math.floor((index-5)/4)%trail.length];
+      const result=[...row].map(tile=>("-HxSMTFLROIDP".includes(tile)?tile:"."));
+      result[lane]=row.includes("*") ? "*" : ".";
+      for(let i=0;i<5;i++) {
+        if(Math.abs(i-lane)===1 && "MT".includes(result[i])) result[i]="H";
+        if(i!==lane && result[i]==="." && (index+i*3)%4!==0) result[i]=index%7===0&&Math.abs(i-lane)>1 ? "T" : "H";
+      }
+      if(index%4===0) return [".",".",row.includes("*")?"*":".",".","."].join("");
+      return result.join("");
+    });
+    return {sweet:{rows:sweet,theme},sour:{rows:[...rows],theme},spicy:{rows:spicy,theme}};
+  }
+  function chartRating(rows,bpm,key) {
+    const prediction=difficulty(rows,bpm);
+    const category=difficulties.indexOf(key);
+    if(category<0) return prediction;
+    const range=[[1,6],[7,12],[13,20]][category];
+    return {label:labels[key],category,level:safeRange(prediction.level,...range)};
+  }
+
   function difficulty(rows,bpm) {
     const costs = new Map([["-",1.5],["H",1.7],["x",1],["B",0],["S",.8],["I",1.2],["L",.7],["R",.7],["D",1.4],
       ["M",2.8],["T",2.1],["P",.8],["K",0],["V",0],["O",1.2],["F",2.7]]);
@@ -148,5 +182,5 @@ const orbitChart = (() => {
     return { ...timing, offset, duration:buffer.duration, rows:buildRows(buffer.duration,timing.bpm,offset,features) };
   }
 
-  return { gimmicks, kinds, limits, difficulty, analyze, tempo, buildRows };
+  return { gimmicks, kinds, limits, difficulties, labels, variants, chartRating, difficulty, analyze, tempo, buildRows };
 })();
