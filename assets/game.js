@@ -45,7 +45,7 @@ const themes = {
 };
 const builtInNotes = [60, 67, 72, 67, 62, 69, 74, 69, 64, 71, 76, 71, 65, 72, 77, 72];
 const tilesPerBeat = 2;
-const courseSpeed = (bpm) => tilesPerBeat * tileLength * bpm / 60;
+const courseSpeed = (bpm) => tilesPerBeat * tileLength * orbitChart.playbackBpm(bpm) / 60;
 const stages = [
   {
     ...themes.day, themeId: "day", name: "ソーダ雲の道", difficulty: "初級", bpm: 136, speed: 8.6,
@@ -110,7 +110,7 @@ function songCharts(song,charts,intro) {
 }
 for (const [index,stage] of stages.entries()) {
   const rows=stage.sections.slice(0,4).flat().concat(".....","CCCCC",".....",...stage.sections.slice(4));
-  const charts=orbitChart.variants(rows,stage.themeId);
+  const charts=orbitChart.variants(rows,stage.themeId,true);
   charts.sweet.theme=["garden","sunset","glacier"][index];
   charts.spicy.theme=["deep","lava","night"][index];
   stages[index]=songCharts({...stage,songTitle:stage.theme},charts,startRows);
@@ -240,6 +240,7 @@ function updateHud() {
 function releaseInput() {
   input.pointer = null;
   input.jumpBuffer = 0;
+  input.anchor=undefined;
   input.keys.clear();
 }
 function setMode(mode) {
@@ -268,21 +269,16 @@ function setMode(mode) {
   if (editor) byId("course-view").focus({ preventScroll: true });
   if (modal) ui.continue.focus({ preventScroll: true });
 }
-function startRun(useCheckpoint = false) {
+function startRun(useCheckpoint = false, autoplay = null) {
   if (!useCheckpoint) state.checkpoint = null;
   const checkpoint = state.checkpoint;
   const track = activeStage().track;
   const bpm = activeStage().bpm;
-  const speed = courseSpeed(bpm);
-  const z = checkpoint?.z ?? 0;
-  Object.assign(state, {
-    z, bpm, speed, track, seek: (track?.offset ?? 0) + z / speed, x: laneX(checkpoint?.lane ?? centerLane),
-    targetX: laneX(checkpoint?.lane ?? centerLane), y: 0, vy: 0, grounded: true, coyote: 0,
-    pad: -1, elapsed: 0, phase: z / speed, collected: new Set(checkpoint?.gems), effects: [], animation: 0, step: -1,
-    squash: 1, lean: 0, recoil: 0, trail: [], trailTime: 0, end: null,
-    runTime:checkpoint ? state.runTime : 0, result:null, goalHeld:false,
-    gimmickScore:checkpoint?.gimmickScore ?? 0, activated:new Set(checkpoint?.activated), crumbles:new Map(),
-    ignoredHazards:new Set(), shield:checkpoint?.shield ?? false, magnet:0, reverse:0, drift:0, steerAnchor:laneX(checkpoint?.lane??centerLane),
+  const run=initialCourseRunner(activeStage(),checkpoint);
+  Object.assign(state,run,{
+    bpm,track,seek:(track?.offset ?? 0)+run.z/run.speed,phase:run.z/run.speed,
+    effects:[],animation:0,step:-1,squash:1,lean:0,recoil:0,trail:[],trailTime:0,end:null,
+    runTime:checkpoint ? state.runTime : 0,result:null,goalHeld:false,auto:autoplay,audioStall:0,previousAudioTime:-1,
   });
   cameraX = state.x * .82;
   byId("hud-number").textContent = `STAGE ${String(state.selected + 1).padStart(2, "0")}`;
@@ -306,7 +302,7 @@ function announce(message) {
   messageTime = 1.7;
 }
 function storeProgress(clear) {
-  if (state.selected >= builtInCount) return;
+  if (state.auto || state.selected >= builtInCount) return;
   const key=`${state.selected}:${state.difficulty}`;
   const previous=recordFor(state.selected,state.difficulty) ?? {};
   const record={
@@ -380,13 +376,13 @@ function finish() {
   pulse(state.x, .07, state.z, "#ffe348", .85);
   [523, 659, 784, 1047].forEach((pitch, index) => tone(pitch, .31, "sine", .28, pitch, index * .09));
   const allGems = activeStage().gemCount > 0 && state.collected.size === activeStage().gemCount;
-  const next = state.selected < builtInCount - 1 && state.returnMode==="menu";
+  const next = !state.auto && state.selected < builtInCount-1 && state.returnMode==="menu";
   const elapsed=state.runTime;
   const crystals=state.collected.size;
   const score=2500 + progress()*100 + crystals*350 + state.gimmickScore + (allGems?2000:0);
   state.result={elapsed,score,crystals,total:activeStage().gemCount};
   const time=formatClock(elapsed);
-  showDialog("clear", allGems ? "PERFECT CLEAR" : "RESULT", "曲をクリア！",
+  showDialog("clear", state.auto ? (state.auto.assisted ? "AUTO ASSIST CLEAR" : "AUTO CLEAR") : allGems ? "PERFECT CLEAR" : "RESULT", "コースクリア！",
     `クリアタイム ${time} ／ スコア ${score} ／ クリスタル ${crystals}`, next ? "次のステージ" : "もう一度", next);
 }
 function formatClock(seconds,precision=2) {
@@ -396,19 +392,33 @@ function formatClock(seconds,precision=2) {
   const remainder=ticks%(60*resolution)/resolution;
   return `${minutes}:${remainder.toFixed(precision).padStart(3+precision,"0")}`;
 }
-ui.start.addEventListener("click", () => { state.returnMode = "menu"; startRun(); });
+ui.start.addEventListener("click", () => { if(!state.autoPending) { state.returnMode="menu"; startRun(); } });
+byId("auto-start-button").addEventListener("click",()=>{ state.returnMode="menu"; startAutoRun(); });
+async function startAutoRun() {
+  if(state.autoPending) return;
+  const mode=state.mode, stage=activeStage();
+  state.autoPending=true;
+  unlockAudio();
+  try {
+    const route=await autoCourse.plan(stage,()=>state.mode!==mode || activeStage()!==stage).catch(()=>null);
+    if(state.mode===mode && activeStage()===stage) {
+      startRun(false,{route,index:0,tick:0,assisted:!route});
+    }
+  } finally { state.autoPending=false; }
+}
 ui.pause.addEventListener("click", pause);
 ui.continue.addEventListener("click", () => {
   if (state.mode === "paused") {
     resume();
   } else if (state.mode === "clear") {
+    if(state.auto) { startAutoRun(); return; }
     if (state.selected < builtInCount - 1 && state.returnMode==="menu") selectStage(state.selected + 1);
     startRun();
   } else {
     startRun(Boolean(state.checkpoint));
   }
 });
-ui.restart.addEventListener("click", () => startRun());
+ui.restart.addEventListener("click", () => state.auto ? startAutoRun() : startRun());
 ui.return.addEventListener("click", () => {
   state.effects = [];
   ui.toast.hidden = true;
@@ -445,7 +455,7 @@ function tone(pitch, length, type, volume, endPitch = pitch, delay = 0) {
   oscillator.stop(start + length + .015);
 }
 function music(stage) {
-  const beat = 60 / state.bpm;
+  const beat = 60 / orbitChart.playbackBpm(state.bpm);
   const step = Math.floor((state.elapsed + state.phase) / (beat / 2));
   if (state.track || step === state.step) return;
   state.step = step;
@@ -487,7 +497,8 @@ trackPlayer.addEventListener("ended", () => {
   }
   if(state.mode==="playing") {
     state.runTime+=remaining;
-    finish();
+    if(state.auto && !state.goalHeld) state.track=null;
+    else finish();
   }
 });
 trackPlayer.addEventListener("error", () => trackFallback("曲にアクセスできないため、内蔵音に切り替えました"));
@@ -502,7 +513,7 @@ ui.sound.addEventListener("click", (event) => {
 updateSound();
 
 function jump() {
-  input.jumpBuffer = .13;
+  if(!state.auto) input.jumpBuffer=.13;
 }
 const steeringKeys = new Set(["ArrowLeft", "ArrowRight", "KeyA", "KeyD"]);
 window.addEventListener("keyup", (event) => input.keys.delete(event.code));
@@ -557,7 +568,7 @@ function steer(clientX) {
   state.targetX = state.reverse > 0 ? -state.steerAnchor : state.steerAnchor;
 }
 canvas.addEventListener("pointerdown", (event) => {
-  if (state.mode !== "playing" || event.button !== 0 || input.pointer) return;
+  if (state.mode !== "playing" || state.auto || event.button !== 0 || input.pointer) return;
   if (event.pointerType === "mouse") {
     steer(event.clientX);
     return;
@@ -566,7 +577,7 @@ canvas.addEventListener("pointerdown", (event) => {
   input.pointer = { id: event.pointerId, x: event.clientX, start: state.steerAnchor };
 });
 canvas.addEventListener("pointermove", (event) => {
-  if (state.mode !== "playing") return;
+  if (state.mode !== "playing" || state.auto) return;
   if (event.pointerType === "mouse") {
     steer(event.clientX);
     return;
@@ -616,126 +627,85 @@ function updateEffects(dt) {
   }
   state.effects = state.effects.filter((effect) => effect.life > 0);
 }
+function courseFeedback(event,a,b) {
+  switch(event) {
+    case "steer":
+      state.lean=mix(state.lean,clamp(a*-.035,-.47,.47),1-Math.exp(-11*b));
+      state.squash=mix(state.squash,state.grounded ? 1 : 1+clamp(state.vy*.011,-.08,.14),1-Math.exp(-18*b));
+      state.recoil*=Math.exp(-14*b);
+      cameraX=mix(cameraX,state.x*.82,1-Math.exp(-14*b));
+      break;
+    case "pad":
+      state.recoil=.19;
+      burst(state.x,.12,state.z,activeStage().color,20);
+      pulse(state.x,.08,state.z,"#ff77a8");
+      tone(310,.21,"sine",.34,670);
+      break;
+    case "jump": tone(290,.17,"sine",.31,534); break;
+    case "land":
+      state.squash=.79; state.recoil=-.12;
+      burst(state.x,.08,state.z,activeStage().color);
+      break;
+    case "guard":
+      burst(state.x,ballRadius,state.z,"#57d9bc",22);
+      announce("シールドでガード");
+      break;
+    case "crumble": burst(state.x,.08,state.z,"#ee7986",9); break;
+    case "gimmick": {
+      const gimmick=orbitChart.kinds[a];
+      pulse(state.x,.055,state.z,gimmick.color,.44);
+      burst(state.x,.23,state.z,gimmick.color,17);
+      announce(gimmick.name);
+      tone(458,.19,"triangle",.33,825);
+      break;
+    }
+    case "crystal": {
+      const x=laneX(b),z=(a+.5)*tileLength;
+      burst(x,.92,z,"#ffcc42",19);
+      pulse(x,.07,z,"#ffd050");
+      tone(720,.2,"sine",.30,1080);
+      break;
+    }
+    case "checkpoint":
+      if((state.checkpoint?.row ?? -1)>=a) break;
+      state.checkpoint={row:a,z:a*tileLength+.2,lane:b,gems:[...state.collected],shield:state.shield,
+        gimmickScore:state.gimmickScore,activated:[...state.activated]};
+      burst(state.x,.32,state.z,"#a47bf6",26);
+      pulse(state.x,.07,state.z,"#bd8cff",.67);
+      announce("チェックポイント");
+      tone(440,.32,"sine",.25);
+      tone(660,.28,"sine",.23,660,.085);
+      break;
+  }
+}
 function update(realDt) {
-  const stage = activeStage();
+  const stage=activeStage();
   state.runTime+=realDt;
-  state.elapsed+=realDt;
-  if (state.goalHeld) {
+  if(state.goalHeld) {
+    state.elapsed+=realDt;
     updateEffects(realDt);
     if(!state.track) finish();
     return;
   }
-  const dt = realDt * state.speed / stage.speed;
-  input.jumpBuffer = Math.max(0, input.jumpBuffer - realDt);
-  state.z += state.speed * realDt;
-  state.animation += state.speed * realDt / ballRadius;
-  const steerDirection = Number(input.keys.has("ArrowRight") || input.keys.has("KeyD")) -
+  state.animation+=state.speed*realDt/ballRadius;
+  const direction=state.auto ? 0 : Number(input.keys.has("ArrowRight") || input.keys.has("KeyD")) -
     Number(input.keys.has("ArrowLeft") || input.keys.has("KeyA"));
-  state.magnet=Math.max(0,state.magnet-realDt);
-  const reversed=state.reverse>0;
-  state.reverse=Math.max(0,state.reverse-realDt);
-  if(reversed && state.reverse===0) state.targetX=state.steerAnchor;
-  const currentLane=clamp(Math.round(state.x/laneWidth+centerLane),0,lanes-1);
-  const floor=state.grounded ? stage.rows[Math.floor(state.z/tileLength)]?.[currentLane] : null;
-  const sticky=floor==="S", ice=floor==="I";
-  if(steerDirection) {
-    state.steerAnchor=clamp(state.steerAnchor+steerDirection*28*realDt,-steeringEdge,steeringEdge);
-    state.targetX=state.reverse>0 ? -state.steerAnchor : state.steerAnchor;
-  }
-  const oldX=state.x;
-  const belt=floor==="L"?-9.1:floor==="R"?9.1:0;
-  const response=sticky?6.5:ice?11:60;
-  const desired=state.targetX+state.drift;
-  state.x=clamp(mix(state.x,desired,1-Math.exp(-response*realDt))+belt*realDt,-steeringEdge,steeringEdge);
-  state.drift=ice ? clamp((state.x-oldX)*4.4,-1.5,1.5) : state.drift*Math.exp(-9*realDt);
-  if (belt) {
-    state.targetX=clamp(state.targetX+belt*realDt,-steeringEdge,steeringEdge);
-    state.steerAnchor=state.reverse>0 ? -state.targetX : state.targetX;
-  }
-  state.lean = mix(state.lean, clamp((state.x - oldX) / realDt * -.035, -.47, .47), 1 - Math.exp(-11 * realDt));
-  state.squash = mix(state.squash, state.grounded ? 1 : 1 + clamp(state.vy * .011, -.08, .14), 1 - Math.exp(-18 * realDt));
-  state.recoil *= Math.exp(-14 * realDt);
-  cameraX = mix(cameraX, state.x * .82, 1 - Math.exp(-14 * realDt));
-  const row = Math.floor(state.z / tileLength);
-  const lane = clamp(Math.round(state.x / laneWidth + centerLane), 0, lanes - 1);
-  let tile = Math.abs(state.x) >= courseEdge ? "-" : stage.rows[row]?.[lane] || "-";
-  const rowOffset = state.z - row * tileLength;
-  if (updateGimmicks(stage,tile,row,lane,rowOffset)) tile="-";
-  if (state.grounded && tile === "+" && rowOffset > tileLength * .48 && state.pad !== row) {
-    state.pad = row;
-    state.vy = 12.6;
-    state.recoil = .19;
-    state.grounded = false;
-    state.coyote = 0;
-    input.jumpBuffer = 0;
-    burst(state.x, .12, state.z, stage.color, 20);
-    pulse(state.x, .08, state.z, "#ff77a8");
-    tone(310, .21, "sine", .34, 670);
-  } else if (input.jumpBuffer > 0 && (state.grounded || state.coyote > 0)) {
-    state.vy = 8.7;
-    state.grounded = false;
-    state.coyote = 0;
-    input.jumpBuffer = 0;
-    tone(290, .17, "sine", .31, 534);
-  }
-  if (state.grounded && tile === "-") {
-    state.grounded = false;
-    state.coyote = .09;
-  }
-  state.coyote = Math.max(0, state.coyote - dt);
-  if (!state.grounded) {
-    state.vy -= 22 * dt;
-    state.y += state.vy * dt;
-    if (state.y <= 0 && state.y > -.38 && tile !== "-" && state.vy < 0) {
-      if (state.vy < -4) {
-        state.squash = .79;
-        state.recoil = -.12;
-        burst(state.x, .08, state.z, stage.color);
-      }
-      state.y = 0;
-      state.vy = 0;
-      state.grounded = true;
-    }
-  }
-  if (state.y < -.64) {
-    fail("fall");
-    return;
-  }
-  for (let hazardRow = Math.max(0, row - 1); hazardRow <= row + 1; hazardRow++) {
-    const distance = Math.abs(state.z - (hazardRow + .5) * tileLength);
-    if (distance > hazardHalfDepth + ballRadius) continue;
-    const hazardTiles = stage.rows[hazardRow] || newRow;
-    for (let hazardLane = 0; hazardLane < lanes; hazardLane++) {
-      const kind = hazardTiles[hazardLane];
-      if (kind !== "H" && kind !== "x") continue;
-      const height = obstacleHeight(kind);
-      if (Math.abs(state.x - laneX(hazardLane)) < hazardHalfWidth + ballRadius && state.y < height && state.y + ballRadius * 2 > 0) {
-        if(tryImpact(hazardRow*lanes+hazardLane)) return;
-      }
-    }
-  }
-  if (collideGimmicks(stage,row)) return;
-  if(tile==="*" && Math.abs(rowOffset-tileLength/2)<.83 && state.y>-.33 && state.y<1.45) collectCrystal(row,lane);
-  if (tile === "C" && state.grounded && (state.checkpoint?.row ?? -1) < row) {
-    state.checkpoint = { row, z: row * tileLength + .2, lane, gems: [...state.collected],
-      shield:state.shield,gimmickScore:state.gimmickScore,activated:[...state.activated] };
-    burst(state.x, .32, state.z, "#a47bf6", 26);
-    pulse(state.x, .07, state.z, "#bd8cff", .67);
-    announce("チェックポイント");
-    tone(440, .32, "sine", .25);
-    tone(660, .28, "sine", .23, 660, .085);
+  if(state.auto) autoCourse.apply(stage,state,input);
+  const result=stepCourse(stage,state,input,realDt,direction,courseFeedback);
+  if(result==="fall" || result==="impact") {
+    if(!state.auto) { fail(result); return; }
+    autoCourse.recover(stage,state,result);
   }
   recordTrail(realDt);
   updateEffects(realDt);
-  if (messageTime > 0 && (messageTime -= realDt) <= 0) ui.toast.hidden = true;
+  if(messageTime>0 && (messageTime-=realDt)<=0) ui.toast.hidden=true;
   updateHud();
-  if (state.z >= stage.finish) {
+  if(state.z>=stage.finish) {
+    state.z=stage.finish;
     if(!state.track) finish();
     else {
-      state.z=stage.finish;
       state.goalHeld=true;
-      state.y=0;
-      state.vy=0;
+      state.y=state.vy=0;
       updateHud();
       announce("ゴール！ 曲の終了を待っています");
     }
@@ -815,6 +785,12 @@ function frame(now) {
   previous = now;
   if (["playing","falling","impact","clear"].includes(state.mode) || (state.mode === "menu" && !reducedMotion.matches)) clock += dt;
   if (state.mode === "playing") {
+    if(state.auto && state.track) {
+      const position=trackPlayer.currentTime;
+      state.audioStall=position===state.previousAudioTime ? state.audioStall+dt : 0;
+      state.previousAudioTime=position;
+      if(state.audioStall>3) trackFallback("曲の再生が停止したため、内蔵音で走行を続けます");
+    }
     if (state.track) {
       accumulator = clamp(trackPlayer.currentTime - state.seek - state.elapsed, 0, .18);
     } else accumulator += dt;

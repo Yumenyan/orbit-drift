@@ -3,7 +3,7 @@
 const orbitFormat = (() => {
   const fileType = "orbit-drift-course";
   const themes = Object.freeze({ day: "ソーダ空", sunset: "ピーチ夕焼け", night: "星空パレード", garden:"風の庭園", glacier:"氷河の谷", lava:"火山島", deep:"海底の遺跡" });
-  const limits = Object.freeze({ minBpm: 60, maxBpm: 240, maxRows: 3000 });
+  const limits = Object.freeze({ minBpm: 5, maxBpm: 999, maxRows: 3000 });
   const trackId = /^[a-z0-9][a-z0-9_-]{0,49}$/i;
 
   function bpm(value) {
@@ -69,14 +69,14 @@ const orbitFormat = (() => {
       const offset = Number(data.chart.offset ?? 0);
       if (!title || title.length > 90 || (duration !== null && (!Number.isFinite(duration) || duration < 2 || duration > orbitChart.limits.maxDuration)) ||
           !Number.isFinite(offset) || offset < 0 || offset > 30 || (duration !== null && offset >= duration)) {
-        throw new Error("譜面の曲名、長さ、開始位置を確認してください。");
+        throw new Error("コースの曲名、長さ、開始位置を確認してください。");
       }
       const media = (ref,isAudio) => {
         if (typeof ref?.key === "string" && /^[a-f0-9-]{32,36}$/i.test(ref.key)) return { key:ref.key };
         const mime = isAudio ? /^(audio\/[a-z0-9.+-]+|application\/octet-stream)$/i : /^image\/(png|jpeg|webp)$/i;
         const max = isAudio ? orbitChart.limits.maxAudio : orbitChart.limits.maxJacket;
         if (!mime.test(ref?.mime) || typeof ref.data !== "string" || !ref.data.length || ref.data.length>Math.ceil(max/3)*4 ||
-            ref.data.length%4 || !/^[a-z0-9+/]+={0,2}$/i.test(ref.data)) throw new Error("譜面のメディア情報を確認してください。");
+            ref.data.length%4 || !/^[a-z0-9+/]+={0,2}$/i.test(ref.data)) throw new Error("コースのメディア情報を確認してください。");
         return { mime:ref.mime, data:ref.data };
       };
       clean.chart = {title,duration,offset};
@@ -153,5 +153,5 @@ const orbitFormat = (() => {
     return contents.text();
   }
 
-  return { fileType, themes, limits, course, resource, catalog, read };
+  return { fileType, themes, limits, bpm, course, resource, catalog, read };
 })();

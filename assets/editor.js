@@ -5,7 +5,7 @@ const studio = {
   status: byId("editor-status"), musicStatus: byId("music-status"),
   catalogUrl: byId("catalog-url"), courseUrl: byId("course-url"), file: byId("course-file"),
   audioFile:byId("chart-audio"), jacketFile:byId("chart-jacket"), chartTitle:byId("chart-title"), chartOffset:byId("chart-offset"),
-  jumpRow:byId("chart-jump-row"),
+  jumpRow:byId("chart-jump-row"), generationBpm:byId("generation-bpm"),
   undo: byId("undo-edit"), remove: byId("remove-row"), add: byId("append-rows"), insert: byId("insert-row"),
 };
 const tileKinds = [
@@ -147,7 +147,7 @@ async function loadLibrary(inputUrl, chooseFirst = false, catalogId = orbitForma
     refreshTrackOptions();
     const missing=tracks.length-entries.length;
     const summary=`${entries.length}曲を読み込みました。`;
-    notice(studio.musicStatus,missing ? `${summary} ${missing}曲の譜面を取得できませんでした。` : summary,missing ? "error" : "ok");
+    notice(studio.musicStatus,missing ? `${summary} ${missing}曲のコースを取得できませんでした。` : summary,missing ? "error" : "ok");
     return tracks;
   } catch (error) {
     if (error.name !== "AbortError") notice(studio.musicStatus, error.message, "error");
@@ -223,7 +223,7 @@ function updateTools() {
     editorRating=orbitChart.chartRating(rows,Number(studio.bpm.value)||120,editDifficulty);
     ratingKey=nextKey;
   }
-  const rowTime=(selectedRow+4.5)*30/(Number(studio.bpm.value)||120)+(boundChart?.offset ?? 0);
+  const rowTime=(selectedRow+4.5)*30/orbitChart.playbackBpm(Number(studio.bpm.value)||120)+(boundChart?.offset ?? 0);
   const position=formatClock(rowTime,1);
   byId("row-count").textContent = `${selectedRow+1} / ${rows.length} 行 · ${position} · ${kind.name}`;
   studio.undo.disabled = history.length === 0;
@@ -346,7 +346,7 @@ function showCourse(course) {
   updateTools();
 }
 function parseCourse(text, base) {
-  if (text.length > orbitChart.limits.maxPackage) throw new Error("譜面ファイルは35 MB以下にしてください。");
+  if (text.length > orbitChart.limits.maxPackage) throw new Error("コースファイルは35 MB以下にしてください。");
   let data;
   try { data = JSON.parse(text); } catch { throw new Error("コースファイルの内容を読み取れませんでした。"); }
   return orbitFormat.course(data, base);
@@ -403,7 +403,7 @@ studio.file.addEventListener("change", async () => {
   if (!file) return;
   courseRequest?.abort();
   try {
-    if (file.size > orbitChart.limits.maxPackage) throw new Error("譜面ファイルは35 MB以下にしてください。");
+    if (file.size > orbitChart.limits.maxPackage) throw new Error("コースファイルは35 MB以下にしてください。");
     const requested=++mediaVersion;
     const course = await localizeCourse(parseCourse(await file.text()));
     if(requested!==mediaVersion) return;
@@ -453,7 +453,8 @@ byId("save-course").addEventListener("click", async () => {
   }
 });
 const testButton = byId("test-course");
-testButton.addEventListener("click", async () => {
+async function testCourse(auto) {
+  if(testButton.disabled) return;
   testButton.disabled = true;
   try {
     const course = currentCourse();
@@ -464,13 +465,16 @@ testButton.addEventListener("click", async () => {
     if (warning) notice(studio.status, warning, "error");
     state.returnMode = "editor";
     window.scrollTo(0, 0);
-    startRun();
+    if(auto) await startAutoRun();
+    else startRun();
   } catch (error) {
     notice(studio.status, error.message, "error");
   } finally {
     testButton.disabled = false;
   }
-});
+}
+testButton.addEventListener("click",()=>testCourse(false));
+byId("auto-test-course").addEventListener("click",()=>testCourse(true));
 byId("editor-button").addEventListener("click", () => {
   setMode("editor");
   window.scrollTo(0, 0);
@@ -502,6 +506,15 @@ function detachAudio() {
   updateTools();
   saveDraft();
 }
+function chooseCourseAudio() {
+  try {
+    orbitFormat.bpm(studio.generationBpm.value);
+    studio.audioFile.click();
+  } catch(error) {
+    notice(studio.status,error.message,"error");
+    studio.generationBpm.focus({preventScroll:true});
+  }
+}
 studio.audioFile.addEventListener("change",async()=>{
   const file=studio.audioFile.files[0];
   studio.audioFile.value="";
@@ -509,9 +522,9 @@ studio.audioFile.addEventListener("change",async()=>{
   courseRequest?.abort();
   const version=++mediaVersion;
   generating=true;
-  notice(studio.status,"曲のテンポと音の立ち上がりを解析中…");
+  notice(studio.status,"指定BPMで曲の音の立ち上がりを確認中…");
   try {
-    const analysis=await orbitChart.analyze(file);
+    const analysis=await orbitChart.analyze(file,studio.generationBpm.value);
     const mime=/^audio\//.test(file.type)?file.type:"application/octet-stream";
     const audio=await orbitMedia.save(new Blob([file],{type:mime}));
     if(version!==mediaVersion) return;
@@ -522,13 +535,12 @@ studio.audioFile.addEventListener("change",async()=>{
     };
     const title=file.name.replace(/\.[^.]+$/,"").slice(0,90).trim() || "アップロード曲";
     const chart={title,duration:analysis.duration,offset:analysis.offset,audio,jacket:boundChart?.jacket};
-    showCourse({name:[...title].slice(0,40).join("").slice(0,40),theme:studio.theme.value,bpm:analysis.bpm,rows:analysis.rows,chart});
+    showCourse({name:[...title].slice(0,40).join("").slice(0,40),theme:studio.theme.value,bpm:analysis.bpm,charts:orbitChart.variants(analysis.rows,studio.theme.value,true),chart});
     history.push(backup);
     updateTools();
     saveDraft();
-    const confidence=analysis.confidence ? "" : "（テンポは仮設定）";
     const storage=audio.persistent ? "" : " 音源を残すには .orbit で保存してください。";
-    notice(studio.status,`${analysis.bpm} BPM${confidence} · 3難易度（各${analysis.rows.length}行）を生成しました。${storage}`,"ok");
+    notice(studio.status,`${analysis.bpm} BPM · 3難易度（各${analysis.rows.length}行）を生成しました。${storage}`,"ok");
   } catch(error) {
     if(version===mediaVersion) notice(studio.status,error.message,"error");
   } finally { generating=false; }
@@ -558,7 +570,7 @@ async function addDraftChart() {
     const {assets,warning}=await resolveAssets(course);
     installCourse(course,assets,true,editDifficulty);
     saveDraft();
-    notice(studio.status,warning || "コース選択に譜面を追加しました。",warning?"error":"ok");
+    notice(studio.status,warning || "コース選択にコースを追加しました。",warning?"error":"ok");
   } catch(error) { notice(studio.status,error.message,"error"); }
 }
 let restored = initialCourse;

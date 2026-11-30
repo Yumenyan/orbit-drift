@@ -38,7 +38,7 @@ const orbitMedia = (() => {
         try { asset=await transaction("readonly",store=>store.get(ref.key)); } catch { /* An orphaned local reference is reported below. */ }
         if(asset) memory.set(ref.key,asset);
       }
-      if(!asset) throw new Error("この譜面の音源またはジャケットが見つかりません。.orbitファイルを開き直してください。");
+      if(!asset) throw new Error("このコースの音源またはジャケットが見つかりません。.orbitファイルを開き直してください。");
       return asset;
     }
     const bytes=Uint8Array.from(atob(ref.data),letter=>letter.charCodeAt(0));

@@ -476,8 +476,12 @@ const canvasUI = (() => {
       songsArea.thumbH=thumbH;
     }
     const playW=mini?Math.min(width-28,277):Math.min(width*.33,323);
-    capsuleButton("start-button","プレイ！",center-playW/2,footerY,playW,bottomH,click("start-button"),
-      {top:"#68d2fa",bottom:"#1b91c9",color:"#fff",glyph:"play",size:mini?17:21,enabled:!ui.start.disabled});
+    const playX=center-playW/2, half=(playW-8)/2;
+    const enabled=!ui.start.disabled && !state.autoPending;
+    capsuleButton("start-button","プレイ！",playX,footerY,half,bottomH,click("start-button"),
+      {top:"#68d2fa",bottom:"#1b91c9",color:"#fff",glyph:"play",size:mini?14:17,enabled});
+    capsuleButton("auto-start-button",state.autoPending?"経路を計算中":"オートプレイ",playX+half+8,footerY,half,bottomH,
+      click("auto-start-button"),{top:"#f1ecff",bottom:"#d9d5ff",color:"#554493",size:mini?12:14,enabled});
     const subX=center-(mini?91:118);
     text(`${stage.bpm} BPM`,subX,musicY+16,12,"#126387",dataFont,700);
     capsuleButton("catalog-settings","曲一覧の設定",subX+(mini?78:115),musicY,mini?104:120,32,()=>{dialog="music";},{size:11});
@@ -498,6 +502,12 @@ const canvasUI = (() => {
     const barW = mini ? Math.min(width-2*gap,322) : Math.min(width*.35,465);
     const barY = mini ? 63 : y+2;
     const padding = mini ? 9 : 11;
+    if(state.auto) {
+      const label=state.auto.assisted?"AUTO ASSIST":"AUTO";
+      const autoY=mini?103:barY+50;
+      capsule(width/2-61,autoY,122,26,"#fcf5ff","#ddd8ff");
+      text(label,width/2,autoY+13,12,"#554493",dataFont,700,"center");
+    }
     if (state.mode === "playing") {
       capsuleButton("pause-button","",width-gap-control*2-8,y,control,control,click("pause-button"),{glyph:"pause"});
       capsuleButton("sound-button","",width-gap-control,y,control,control,click("sound-button"),
@@ -527,7 +537,7 @@ const canvasUI = (() => {
       capsule((width-w)/2,mini?109:79,w,35,"#f8faff","#e4f1ff");
       text(ui.toast.textContent,width/2,mini?126:97,12,"#176488",jp,900,"center",w-18);
     }
-    if (state.mode === "playing" && matchMedia("(pointer: coarse)").matches) {
+    if (state.mode === "playing" && !state.auto && matchMedia("(pointer: coarse)").matches) {
       button("touch-jump","ジャンプ",width-gap-86,height-63,86,43,() => jump(),{tone:yellow,size:12});
     }
     if (state.mode === "impact" && state.end && !reducedMotion.matches) {
@@ -701,13 +711,16 @@ const canvasUI = (() => {
       if(boundChart?.audio) text(boundChart.title,left+40,yy+54,12,ink,jp,900,"left",inner-46);
       else choice(studio.track,left+36,yy+39,inner-36,32);
       const toolsY=yy+84;
-      button("test-course","テストプレイ",left,toolsY,half,35,click("test-course"),
+      const third=(inner-12)/3;
+      button("test-course","テストプレイ",left,toolsY,third,35,click("test-course"),
         {tone:yellow,size:11,enabled:!testButton.disabled});
-      button("save-course",".orbit 保存",left+half+8,toolsY,half,35,click("save-course"),{size:11});
-      button("course-import","譜面を読み込む",left,toolsY+43,half,31,() => { dialog="import"; },{size:11});
+      button("auto-test-course",state.autoPending?"計算中":"オートテスト",left+third+6,toolsY,third,35,click("auto-test-course"),
+        {tone:"#e3dcff",size:11,enabled:!testButton.disabled});
+      button("save-course",".orbit 保存",left+(third+6)*2,toolsY,third,35,click("save-course"),{size:11});
+      button("course-import","コースを読み込む",left,toolsY+43,half,31,() => { dialog="import"; },{size:11});
       button("chart-tools","曲・ジャケット",left+half+8,toolsY+43,half,31,() => { dialog="chart"; },{size:11});
-      button("auto-chart","曲から譜面を自動生成",left,toolsY+81,inner,31,()=>{
-        dialog="chart"; studio.audioFile.click();
+      button("auto-chart","曲からコースを自動生成",left,toolsY+81,inner,31,()=>{
+        dialog="chart";
       },{tone:"#c8f3ed",size:11,enabled:!generating});
     }
     if (!mini || editorPanel==="tiles") {
@@ -750,18 +763,21 @@ const canvasUI = (() => {
       },{tone:yellow,size:12});
     } else if(dialog==="chart") {
       const bw=(inner-7)/2;
-      button("chart-audio","曲をアップロード",x+gap,y+53,bw,37,()=>studio.audioFile.click(),{tone:"#c8f3ed",size:12,enabled:!generating});
-      button("chart-jacket","ジャケット画像",x+gap+bw+7,y+53,bw,37,()=>studio.jacketFile.click(),{size:12,enabled:!generating});
-      text("曲名",x+gap,y+113,11,violet);
-      field(studio.chartTitle,x+gap+39,y+97,inner-39,33);
-      text("拍のオフセット (ms)",x+gap,y+154,11,violet);
-      field(studio.chartOffset,x+gap+132,y+137,inner-132,33);
-      text(`${editorRating.label} Lv.${editorRating.level} · ${studio.bpm.value} BPM · ${rows.length}行`,x+gap,y+191,12,violet,dataFont,700,"left",inner);
-      button("detach-audio","音源を外す",x+gap,y+211,bw,34,detachAudio,{enabled:Boolean(boundChart?.audio),size:11});
-      button("add-chart","選曲に追加",x+gap+bw+7,y+211,bw,34,addDraftChart,{tone:yellow,size:11});
-      const status=studio.status.textContent || "MP3・WAVなど（2秒〜6分、24 MBまで）";
-      text(status,x+gap,y+272,11,studio.status.dataset.kind==="error"?"#a93860":violet,jp,800,"left",inner);
-      if(h>320) text(".orbit 保存に曲と画像を同梱できます。",x+gap,y+302,11,ink,jp,800,"left",inner);
+      const scale=Math.min(1,(h-50)/295), at=n=>y+48+(n-48)*scale;
+      text("生成BPM（手入力）",x+gap,at(65),11,violet);
+      field(studio.generationBpm,x+gap+125,at(49),inner-125,32*scale);
+      button("chart-audio","音源を選んで生成",x+gap,at(90),bw,34*scale,chooseCourseAudio,{tone:"#c8f3ed",size:12,enabled:!generating});
+      button("chart-jacket","ジャケット画像",x+gap+bw+7,at(90),bw,34*scale,()=>studio.jacketFile.click(),{size:12,enabled:!generating});
+      text("曲名",x+gap,at(150),11,violet);
+      field(studio.chartTitle,x+gap+39,at(134),inner-39,32*scale);
+      text("拍のオフセット (ms)",x+gap,at(191),11,violet);
+      field(studio.chartOffset,x+gap+132,at(175),inner-132,32*scale);
+      text(`${editorRating.label} Lv.${editorRating.level} · ${studio.bpm.value} BPM · ${rows.length}行`,x+gap,at(227),12,violet,dataFont,700,"left",inner);
+      button("detach-audio","音源を外す",x+gap,at(248),bw,32*scale,detachAudio,{enabled:Boolean(boundChart?.audio),size:11});
+      button("add-chart","選曲に追加",x+gap+bw+7,at(248),bw,32*scale,addDraftChart,{tone:yellow,size:11});
+      const status=studio.status.textContent || "BPMを入力し、MP3やWAVを選んでください。";
+      text(status,x+gap,at(307),11,studio.status.dataset.kind==="error"?"#a93860":violet,jp,800,"left",inner);
+      if(h>328) text(".orbit 保存に曲と画像を同梱できます。",x+gap,at(330),11,ink,jp,800,"left",inner);
     } else if (dialog==="soon") {
       star(width/2-104,y+94,11,"#ffc961",.13);
       star(width/2+104,y+102,8,"#f292cf",.23);
@@ -840,9 +856,10 @@ const canvasUI = (() => {
     const stage=activeStage();
     const model=state.mode==="editor" ? [editDifficulty,editorPanel,paint,palettePage,editorRating?.level,studio.name.value,studio.theme.value,
       studio.bpm.value,studio.track.value,studio.track.options.length,studio.status.textContent,studio.musicStatus.textContent,
-      byId("row-count").textContent,orbitMode,generating,testButton.disabled,boundChart?.title,studio.chartTitle.value,studio.chartOffset.value].join("|") :
+      byId("row-count").textContent,orbitMode,generating,testButton.disabled,boundChart?.title,studio.chartTitle.value,studio.chartOffset.value,
+      state.autoPending,studio.generationBpm.value].join("|") :
       [page,state.selected,state.difficulty,stage.songTitle,stage.jacket,stages.length,library.url,soundEnabled,ui.start.disabled,
-        ui.percent.textContent,ui.gems.textContent,ui.toast.hidden,ui.toast.textContent,state.goTime>0,studio.musicStatus.textContent].join("|");
+        ui.percent.textContent,ui.gems.textContent,ui.toast.hidden,ui.toast.textContent,state.goTime>0,state.autoPending,state.auto?.assisted,studio.musicStatus.textContent].join("|");
     const animating=(state.mode==="menu" && (page==="title" || page==="courses")) || state.mode==="clear" ||
       state.mode==="countdown" || state.goTime>0 || state.mode==="impact" || state.mode==="falling" ||
       (state.mode==="paused" || state.mode==="failed") && now-modeEntered*1000<300;

@@ -17,6 +17,8 @@
   <script defer src="./assets/spatial.js"></script>
   <script defer src="./assets/course-scene.js"></script>
   <script defer src="./assets/gimmicks.js"></script>
+  <script defer src="./assets/course-physics.js"></script>
+  <script defer src="./assets/auto-course.js"></script>
   <script defer src="./assets/game.js"></script>
   <script defer src="./assets/editor-camera.js"></script>
   <script defer src="./assets/editor.js"></script>
@@ -43,6 +45,7 @@
       <section class="intro" id="menu" aria-labelledby="game-title">
         <h1 id="game-title">ORBIT <span>DRIFT</span></h1>
         <button class="primary" id="start-button" type="button"><span class="play-icon" aria-hidden="true"></span> プレイ</button>
+        <button id="auto-start-button" type="button">オートプレイ</button>
       </section>
 
       <div id="hud" class="hud" hidden>
@@ -134,16 +137,18 @@
             <div class="settings">
               <label>コース名 <input id="course-name" maxlength="40" required></label>
               <label>背景 <select id="course-theme"></select></label>
-              <label>BPM <input id="course-bpm" type="number" min="60" max="240" step="any" required></label>
+              <label>BPM <input id="course-bpm" type="number" min="5" max="999" step="any" required></label>
               <label>BGM <select id="course-track"><option value="">コース標準曲</option></select></label>
             </div>
             <div class="editor-actions">
-              <label class="file-upload secondary">曲から譜面を作る<input id="chart-audio" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac"></label>
+              <label class="file-upload secondary">曲からコースを作る<input id="chart-audio" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac"></label>
               <label class="file-upload secondary">ジャケットを設定<input id="chart-jacket" type="file" accept="image/png,image/jpeg,image/webp"></label>
+              <label>生成BPM <input id="generation-bpm" type="number" min="5" max="999" step="any" placeholder="5〜999"></label>
               <label>曲名 <input id="chart-title" maxlength="90"></label>
               <label>最初の拍 (ms) <input id="chart-offset" type="number" min="0" max="30000" step="1"></label>
               <label>移動先の行 <input id="chart-jump-row" type="number" min="1" step="1"></label>
               <button class="primary" id="test-course" type="button">テストプレイ</button>
+              <button id="auto-test-course" type="button">オートテスト</button>
               <button class="secondary" id="save-course" type="button">.orbit保存</button>
             </div>
             <details class="import-tools">

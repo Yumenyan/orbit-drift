@@ -22,29 +22,62 @@ const orbitChart = (() => {
 
   const difficulties=["sweet","sour","spicy"];
   const labels={sweet:"Sweet",sour:"Sour",spicy:"Spicy"};
-  function variants(rows,theme) {
-    const sweet=rows.map((row,index)=>{
-      if(row.includes("C")) return "CCCCC";
-      const left=index%5===1 && "xHMT".includes(row[0]) ? "x" : ".";
-      const right=index%5===3 && "xHMT".includes(row[4]) ? "x" : ".";
-      const middle=row.includes("*") ? "*" : row.includes("+") && index>2 ? "+" : ".";
-      return left+"."+middle+"."+right;
-    });
-    const spicy=rows.map((row,index)=>{
-      if(row.includes("C")) return "CCCCC";
-      if(index<5 || index>=rows.length-3) return row.includes("*") ? "..*.." : ".....";
-      const trail=[2,1,1,3,3,2];
-      const lane=trail[Math.floor((index-5)/4)%trail.length];
-      const result=[...row].map(tile=>("-HxSMTFLROIDP".includes(tile)?tile:"."));
-      result[lane]=row.includes("*") ? "*" : ".";
-      for(let i=0;i<5;i++) {
-        if(Math.abs(i-lane)===1 && "MT".includes(result[i])) result[i]="H";
-        if(i!==lane && result[i]==="." && (index+i*3)%4!==0) result[i]=index%7===0&&Math.abs(i-lane)>1 ? "T" : "H";
+  function playbackBpm(bpm) {
+    if(!Number.isFinite(bpm) || bpm<=0) return 120;
+    while(bpm<60) bpm*=2;
+    while(bpm>240) bpm/=2;
+    return bpm;
+  }
+
+  const islands={
+    sweet:[
+      [".....","....x","..*..","+++++","-----","-----",".....","-...-","..*..","....."],
+      [".....","..*..",".....",".+++.", "-----","----.",".....",".....","...*.","....."],
+    ],
+    sour:[
+      [".....",".x...","-...-","-+++-","-----","-----","---..","---*.","..H..","....."],
+      [".....","..x..","..---",".+---","-----","-----","--..-","--*.-",".H...","....."],
+      [".....","H....","-...-","-+++-","-----","----x","..---",".*---","..x..","....."],
+    ],
+    spicy:[
+      [".....",".H.H.","--.--","--+--","--H--","---O-","--.--","--*--",".H.H.","....."],
+      [".....","HH..H","---.-","---+-","---H-","--O--","---.-","---*-","H.H.H","....."],
+      [".....","HH.HH","--.--","-H+H-","--H-H","-O---","--.--","--*--",".H.H.","....."],
+    ],
+  };
+  function islandRoute(rows,key) {
+    const pattern=islands[key];
+    const output=rows.map(row=>row.includes("*")?"..*..":".....");
+    if(rows.length<13) {
+      if(rows.length>=6) {
+        output[1]=key==="sweet"?"+++++":key==="sour"?"-+++-":"--+--";
+        output[2]=key==="spicy"?"--H--":"-----";
+        output[3]=key==="spicy"?"---O-":"-----";
+      } else if(key!=="sweet") output[1]=key==="sour"?".x.x.":".H.H.";
+      return output;
+    }
+    let offset=2, block=0;
+    while(offset+pattern[0].length<=rows.length) {
+      const index=(block+Number(rows[offset+3]?.includes("*")))%pattern.length;
+      const mirror=block%2===1;
+      for(const [i,row] of pattern[index].entries()) {
+        const accents=rows[offset+i];
+        let line=mirror?[...row].reverse().join(""):row;
+        if(accents.includes("*") && !line.includes("*") && !line.includes("+")) {
+          const lane=[2,1,3,0,4].find(lane=>line[lane]===".");
+          if(lane!==undefined) line=line.slice(0,lane)+"*"+line.slice(lane+1);
+        }
+        output[offset+i]=i===9 && block%4===3 ? "CCCCC" : line;
       }
-      if(index%4===0) return [".",".",row.includes("*")?"*":".",".","."].join("");
-      return result.join("");
-    });
-    return {sweet:{rows:sweet,theme},sour:{rows:[...rows],theme},spicy:{rows:spicy,theme}};
+      offset+=pattern[index].length;
+      block++;
+    }
+    return output;
+  }
+  function variants(rows,theme,regenerate=false) {
+    return Object.fromEntries(difficulties.map(key=>[key,{
+      rows:key==="sour" && !regenerate ? [...rows] : islandRoute(rows,key),theme,
+    }]));
   }
   function chartRating(rows,bpm,key) {
     const prediction=difficulty(rows,bpm);
@@ -55,6 +88,7 @@ const orbitChart = (() => {
   }
 
   function difficulty(rows,bpm) {
+    bpm=playbackBpm(bpm);
     const costs = new Map([["-",1.5],["H",1.7],["x",1],["B",0],["S",.8],["I",1.2],["L",.7],["R",.7],["D",1.4],
       ["M",2.8],["T",2.1],["P",.8],["K",0],["V",0],["O",1.2],["F",2.7]]);
     let total=0, previous=[0,1,2,3,4];
@@ -108,38 +142,20 @@ const orbitChart = (() => {
     return { novelty, bright, hop };
   }
 
-  function tempo(novelty,hop) {
-    let power=0, average=0;
-    for (const n of novelty) { power+=n*n; average+=n; }
-    if (power<.035 || novelty.length<250) return { bpm:120, phase:0, confidence:0 };
-    average/=novelty.length;
-    function correlation(lag) {
-      const step=Math.round(lag);
-      let sum=0;
-      for(let i=step;i<novelty.length;i++) sum+=(novelty[i]-average)*(novelty[i-step]-average);
-      return sum/power;
+  function beatOffset(novelty,hop,rowTime) {
+    const bins=new Float32Array(Math.max(1,Math.round(rowTime/hop)));
+    for(let i=1;i<novelty.length-1;i++) {
+      if(novelty[i]<.065 || novelty[i]<novelty[i-1] || novelty[i]<novelty[i+1]) continue;
+      const phase=(i*hop)%rowTime;
+      const bin=Math.round(phase/rowTime*bins.length)%bins.length;
+      for(let d=-2;d<=2;d++) bins[(bin+d+bins.length)%bins.length]+=novelty[i]*(3-Math.abs(d));
     }
-    let best={ bpm:120, confidence:0, weight:-Infinity };
-    for(let bpm=70;bpm<=195;bpm+=.5){
-      const period=60/bpm/hop;
-      const strength=correlation(period)*.74+correlation(period*2)*.19+correlation(period*3)*.07;
-      const weight=strength*(1-.13*Math.abs(Math.log2(bpm/124)));
-      if(weight>best.weight) best={bpm,confidence:strength,weight};
-    }
-    if(best.confidence<.095) best={bpm:120,confidence:0};
-    const period=60/best.bpm/hop;
-    const phaseBins=new Float32Array(Math.round(period));
-    for(let i=1;i<novelty.length-1;i++){
-      if(novelty[i]>.065 && novelty[i]>=novelty[i-1] && novelty[i]>=novelty[i+1]){
-        const bin=Math.floor(i%period)%phaseBins.length;
-        for(let d=-2;d<=2;d++) phaseBins[(bin+d+phaseBins.length)%phaseBins.length]+=novelty[i]*(3-Math.abs(d));
-      }
-    }
-    return { bpm:best.bpm, phase:phaseBins.indexOf(Math.max(...phaseBins))*hop, confidence:best.confidence };
+    const peak=Math.max(...bins);
+    return peak>0 ? ((bins.indexOf(peak)/bins.length-.5+1)%1)*rowTime : 0;
   }
 
   function buildRows(duration,bpm,offset,features) {
-    const rowTime=30/bpm;
+    const rowTime=30/playbackBpm(bpm);
     const count=safeRange(Math.floor((duration-offset)/rowTime-6.65),4,orbitFormat.limits.maxRows);
     const rows=[];
     const patterns=["H...H","x...H","I...x","B...S","V...D","M...K","H...T","F...O","-...x"];
@@ -167,7 +183,8 @@ const orbitChart = (() => {
     return rows;
   }
 
-  async function analyze(file) {
+  async function analyze(file,bpm) {
+    bpm=orbitFormat.bpm(bpm);
     if(!file.size || file.size>limits.maxAudio) throw new Error("音源は24 MB以下にしてください。");
     const Context=window.OfflineAudioContext || window.webkitOfflineAudioContext;
     if(!Context) throw new Error("このブラウザーは音源解析に対応していません。");
@@ -176,11 +193,9 @@ const orbitChart = (() => {
     catch { throw new Error("音源を解析できませんでした。MP3、WAV、OGGなどを選んでください。"); }
     if(buffer.duration<2 || buffer.duration>limits.maxDuration) throw new Error("音源の長さは2秒〜6分にしてください。");
     const features=decodeFeatures(buffer);
-    const timing=tempo(features.novelty,features.hop);
-    const rowTime=30/timing.bpm;
-    const offset=timing.confidence ? ((timing.phase-rowTime*.5)%rowTime+rowTime)%rowTime : 0;
-    return { ...timing, offset, duration:buffer.duration, rows:buildRows(buffer.duration,timing.bpm,offset,features) };
+    const offset=beatOffset(features.novelty,features.hop,30/playbackBpm(bpm));
+    return {bpm,offset,duration:buffer.duration,rows:buildRows(buffer.duration,bpm,offset,features)};
   }
 
-  return { gimmicks, kinds, limits, difficulties, labels, variants, chartRating, difficulty, analyze, tempo, buildRows };
+  return { gimmicks, kinds, limits, difficulties, labels, variants, chartRating, difficulty, playbackBpm, analyze, buildRows };
 })();
